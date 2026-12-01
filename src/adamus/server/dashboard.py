@@ -11,6 +11,7 @@ from typing import Any
 from adamus import constants as c
 from adamus.activity_log import ACTION_ANALYSIS_FAILED, ACTION_SESSION_STARTED, ACTION_START_FAILED
 from adamus.errors import AdamusError
+from adamus.evaluation.metrics import MACRO_S
 from adamus.evaluation.session_reader import NOT_COMPLETE, SessionFolder, load_session_folder
 from adamus.evaluation.session_statistics import Statistics, statistics_of
 from adamus.server.api_models import (
@@ -73,36 +74,43 @@ def blocks_found(found: int, blocks: int) -> str:
     return f"{found} of {blocks} {'block' if blocks == 1 else 'blocks'}"
 
 
-def highlights_of(statistics: Statistics, metrics: dict[str, Any]) -> list[Highlight]:
+def highlights_of(statistics: Statistics, metrics: dict[str, Any]) -> list[list[Highlight]]:
     """The results that tell first how the session went, each with what it means, in the
-    colour of its kind: focus, rest, music, signal."""
+    colour of its kind: in a row those of the signal and its detection (focus, rest, signal),
+    in another those of the music."""
     focus = statistics.focus
-    music = part(metrics, "music_response")
+    response, following = part(metrics, "music_response_s"), part(metrics, "music_following")
     in_focus = f" · {blocks_found(focus.focus_blocks_on, focus.focus_blocks)}" if focus else ""
     in_rest = f" · {blocks_found(focus.rest_blocks_off, focus.rest_blocks)}" if focus else ""
-    shown: list[tuple[str, Any, Format, str, Colour]] = [
-        ("Focus Detected", focus and focus.focus_found, "percent",
-         f"of the steps of focus blocks{in_focus}", FOCUSED),
-        ("Rest Detected", focus and focus.rest_found, "percent",
-         f"of the steps of rest blocks{in_rest}", RESTING),
-        ("Music Lag", music.get("lag_s"), "duration", "until the music followed the detection",
-         MUSIC),
-        ("Music Follows Detection", music.get("rho"), "decimal",
-         "Spearman ρ, 1 when it follows every change", MUSIC),
-        ("Usable Signal", statistics.usable_share, "percent",
-         "of the steps clean enough to use", SIGNAL),
+    rows: list[list[tuple[str, Any, Format, str, Colour]]] = [
+        [
+            ("Focus Detected", focus and focus.focus_found, "percent",
+             f"of the steps of focus blocks{in_focus}", FOCUSED),
+            ("Rest Detected", focus and focus.rest_found, "percent",
+             f"of the steps of rest blocks{in_rest}", RESTING),
+            ("Usable Signal", statistics.usable_share, "percent",
+             "of the steps clean enough to use", SIGNAL),
+        ],
+        [
+            ("Music Response", response.get("median"), "duration",
+             "from a switch until every stem plays it, the median", MUSIC),
+            ("Music Follows Control", following.get("r"), "decimal",
+             f"how its loudness rises and falls with focus, over {MACRO_S:g} s", MUSIC),
+            ("Music Tells States Apart", following.get("auc"), "decimal",
+             "chance a step of focus sounds louder than one of rest", MUSIC),
+        ],
     ]  # fmt: skip
     return [
-        Highlight(title=title, value=value(raw, form), caption=caption, colour=colour)
-        for title, raw, form, caption, colour in shown
-    ]
+        [Highlight(title=title, value=value(raw, form), caption=caption, colour=colour)
+         for title, raw, form, caption, colour in row]
+        for row in rows
+    ]  # fmt: skip
 
 
 def song_of(session: SessionFolder) -> Song | None:
     """The source of the music of the session: its song as the library had it when the music
     began, which the session keeps; none of a session whose music never began."""
-    folder = session.directory / c.SONG_DIR
-    return song_view(song_in(folder)) if (folder / c.FILE_SONG).is_file() else None
+    return None if session.song is None else song_view(song_in(session.song))
 
 
 # --- The whole, readable ----------------------------------------------------------

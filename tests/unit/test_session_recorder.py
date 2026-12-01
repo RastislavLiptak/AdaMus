@@ -17,7 +17,7 @@ from adamus import constants as c
 from adamus.config import load_config
 from adamus.realtime import session_recorder
 from adamus.realtime.session_recorder import SessionRecorder
-from adamus.session_format import MusicDecision, read_jsonl, read_log_line
+from adamus.session_format import read_jsonl, read_log_line
 
 MOMENT_S = 5.0  # a line of the log was written within this of now
 STARTED = datetime.datetime(2026, 11, 10, 15, 4, 12).timestamp()
@@ -56,7 +56,7 @@ class TestFolder:
         session.open()
         assert len(logging.getLogger("adamus").handlers) == len(handlers) + 1
         assert sorted(p.name for p in session.directory.iterdir()) == [
-            "adamus.log", "events.jsonl", "filtered.f32", "music.jsonl", "ticks.jsonl",
+            "adamus.log", "events.jsonl", "filtered.f32", "ticks.jsonl",
         ]  # fmt: skip
         assert logging.getLogger("adamus").level == logging.DEBUG  # all of it into adamus.log
         session.close()
@@ -173,18 +173,6 @@ class TestEvents:
         assert read_jsonl(recorder.directory / c.FILE_EVENTS) == [
             {"t": 1.0, "n": 0, "type": "ERROR", "where": "loop"}
         ]
-
-    def test_where_the_music_went_is_on_disk_at_once_in_its_order(self, recorder):
-        started: MusicDecision = {
-            "t": 1.0, "n": 0, "kind": "start", "mark": c.REST, "from_s": None, "to_s": 0.0
-        }  # fmt: skip
-        switched: MusicDecision = {
-            "t": 9.5, "n": 2176, "kind": "switch", "mark": c.FOCUS, "from_s": 8.0, "to_s": 61.5
-        }  # fmt: skip
-        recorder.music_decision(started)
-        assert read_jsonl(recorder.directory / c.FILE_MUSIC) == [started]  # before it closes
-        recorder.music_decision(switched)
-        assert read_jsonl(recorder.directory / c.FILE_MUSIC) == [started, switched]
 
 
 class TestTicks:

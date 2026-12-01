@@ -320,7 +320,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = local.adamus.AdaMus;
+				PRODUCT_BUNDLE_IDENTIFIER = "local.adamus.AdaMus$(ADAMUS_ID_SUFFIX)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = Debug;
@@ -341,7 +341,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = local.adamus.AdaMus;
+				PRODUCT_BUNDLE_IDENTIFIER = "local.adamus.AdaMus$(ADAMUS_ID_SUFFIX)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = Release;

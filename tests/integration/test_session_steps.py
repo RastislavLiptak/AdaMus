@@ -255,7 +255,7 @@ class TestControl:
         session = FinishedSession(tmp_path, config_with(CONTROL), matrix)
         assert session.result.reason == REASON_END_OF_STREAM  # nothing ends it early
         assert session.music.states == []  # it is never told otherwise than its start
-        assert [line["mark"] for line in session.music_lines] == [c.REST]
+        assert [line["state"] for line in session.music_lines] == [c.REST]
         assert all(t["f"] is None and t["told"] is None for t in session.ticks)
 
     @pytest.mark.parametrize("value", [np.nan, np.inf])

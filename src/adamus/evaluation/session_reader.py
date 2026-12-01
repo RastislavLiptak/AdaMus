@@ -18,14 +18,15 @@ from adamus.errors import AdamusError
 from adamus.protocol import BlockSpan, block_spans
 from adamus.session_format import (
     EVENT_MUSIC_START,
+    METER,
     RAW_SEPARATOR,
     Event,
     Meta,
-    MusicDecision,
     Tick,
     read_json,
     read_jsonl,
 )
+from adamus.song_library import song_in
 
 NOT_COMPLETE = "is not a complete session folder"
 
@@ -73,10 +74,24 @@ class SessionFolder:
         return None if began is None else float(began["t"])
 
     @property
-    def music_decisions(self) -> list[MusicDecision]:
-        """Where the music went, and why; none when it never began."""
-        path = self.directory / c.FILE_MUSIC
-        return read_jsonl(path) if path.is_file() else []
+    def song(self) -> Path | None:
+        """The folder of the song the music played, as the session keeps it; None when the
+        music never began (its song is copied before the session starts, which may fail)."""
+        folder = self.directory / c.SONG_DIR
+        began = self.music_began is not None and (folder / c.FILE_SONG).is_file()
+        return folder if began else None
+
+    def stem_meter(self) -> tuple[list[str], np.ndarray] | None:
+        """The stems of the song the music played, in their order, and how each played, row by
+        row of stems.f32 [rows x stems x METER]; None without the song or the meter. A last row
+        cut short, as when the session ended mid-write, is left out."""
+        path = self.directory / c.FILE_STEMS
+        if self.song is None or not path.is_file():
+            return None
+        names = list(song_in(self.song).stems)
+        values = np.fromfile(path, dtype=np.float32)
+        width = len(names) * len(METER)
+        return names, values[: len(values) // width * width].reshape(-1, len(names), len(METER))
 
     def controlled_ticks(self) -> list[Tick]:
         """Valid steps: the steps that set a new f."""

@@ -1,6 +1,7 @@
 // The lanes of the timeline, drawn by one canvas for the span of time in view only: a signal or
 // a sound as its envelope (earlier layers faded behind the last, as the raw signal behind the
-// filtered one; how far a sound was steered faded behind it), values as a line with the area
+// filtered one; how far a sound was steered faded behind it), a sound in clips as an editor
+// shows them, its envelope in each and nothing between, values as a line with the area
 // between it and their reference tinted by the side it lies on, under a strip of the spans of
 // time they are judged against, tinted and named, and a hairline under every row.
 import SwiftUI
@@ -91,6 +92,14 @@ struct LaneDrawing {
                 with: .color(colour.color.opacity(Palette.level)))
             if let sound = pyramids[audio.id]?.first {
                 context.fill(envelope(sound, reach: 1, in: lane), with: .color(colour.color))
+            }
+        case .track(.clips(let clips), let colour):
+            let shown = regions(of: clips.clips, in: lane)
+            context.fill(shown, with: .color(colour.color.opacity(Palette.clip)))
+            if let sound = pyramids[clips.id]?.first {
+                var inside = context
+                inside.clip(to: shown)
+                inside.fill(envelope(sound, reach: 1, in: lane), with: .color(colour.color))
             }
         case .track(.curve(let curve), let colour):
             drawCurve(curve, colour: colour.color, in: lane, context: &context)
@@ -196,6 +205,17 @@ struct LaneDrawing {
         let first = steps.partitioningIndex { $0.endS >= from }
         let last = steps.partitioningIndex { $0.startS > to }
         return steps[max(first - 1, 0)..<min(last + 1, steps.endIndex)]
+    }
+
+    /// The clips in view, each a rounded region of the lane from its start to its end.
+    func regions(of clips: [Clip], in lane: CGRect) -> Path {
+        var regions = Path()
+        for clip in clips where clip.endS >= from && clip.startS <= to {
+            regions.addRoundedRect(
+                in: span(clip.startS, clip.endS, in: lane).insetBy(dx: 0, dy: Metrics.clipInset),
+                cornerSize: CGSize(width: Metrics.clipCorner, height: Metrics.clipCorner))
+        }
+        return regions
     }
 
     /// Each step as high as its value, from the bottom of the lane, held until the next.

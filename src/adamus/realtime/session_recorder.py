@@ -17,7 +17,6 @@ from adamus.config import write_yaml
 from adamus.session_format import (
     EventFields,
     Meta,
-    MusicDecision,
     SessionFacts,
     Tick,
     folder_name,
@@ -68,7 +67,6 @@ class SessionRecorder:
 
     _ticks: TextIO
     _events: TextIO
-    _music: TextIO
     _filtered: BinaryIO
 
     def __init__(self, sessions_root: Path, name: str, started: float) -> None:
@@ -76,6 +74,7 @@ class SessionRecorder:
         self.directory.mkdir(parents=True)
         self.raw_csv = self.directory / c.FILE_RAW  # written by the source (BrainFlow, player)
         self.audio_wav = self.directory / c.FILE_AUDIO  # written by the music
+        self.stems = self.directory / c.FILE_STEMS  # written by the music too
         self.song = self.directory / c.SONG_DIR  # the music's copy of its song
         self._open = contextlib.ExitStack()  # what close() closes, whatever was opened
 
@@ -84,7 +83,6 @@ class SessionRecorder:
         opened = self._open.enter_context
         self._ticks = opened((self.directory / c.FILE_TICKS).open("w", encoding="utf-8"))
         self._events = opened((self.directory / c.FILE_EVENTS).open("w", encoding="utf-8"))
-        self._music = opened((self.directory / c.FILE_MUSIC).open("w", encoding="utf-8"))
         self._filtered = opened((self.directory / c.FILE_FILTERED).open("wb"))
         handler = logging.FileHandler(self.directory / c.FILE_LOG, encoding="utf-8")
         handler.setFormatter(LogFormat())
@@ -118,11 +116,6 @@ class SessionRecorder:
         """One line of events.jsonl; ``n`` is the number of samples received so far."""
         print(json.dumps({"t": t, "n": n, "type": kind, **fields}), file=self._events)
         self._events.flush()
-
-    def music_decision(self, line: MusicDecision) -> None:
-        """One line of music.jsonl: where the music went."""
-        print(json.dumps(line), file=self._music)
-        self._music.flush()
 
     def tick(self, row: Tick, filtered: np.ndarray) -> None:
         """Step k: line k of ticks.jsonl and record k of filtered.f32, both on disk at once."""

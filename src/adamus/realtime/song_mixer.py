@@ -1,0 +1,407 @@
+"""How a song plays, stem by stem: the infinite jukebox (jukebox.Jukebox) takes it on from beat
+to beat without end, and the state the music follows changes only which of its stems are heard,
+as MBUX Sound Drive mixed its songs.
+
+In focus every stem plays as the song was mixed; at rest only its bed, and the jukebox plays only
+the beats it carries (song_analysis.rest_of), so that the rest of the music is always there. A
+switch of the state moves the instruments over the beat after it, each gain on an equal-power curve
+(its power goes in a straight line) from wherever it is, so that a switch back during a move goes
+back smoothly.
+
+The vocals change only where no line is cut off nor comes in half sung: in a pause between phrases
+(song_analysis), the one they are in or the next within MAX_WAIT_S coming in, OUT_WAIT_S going out,
+over VOCAL_FADE_S at most; with none so near they fade over SLOW_FADE_S from the beat instead. A
+change still waiting for its pause is called off, or planned anew, when what they are to play
+changes meanwhile; one fading through a phrase turns back at once. A jump that would cut them, or
+bring them in mid-phrase (one that does not keep them, song_analysis), lets them out at the last
+gap before it within MAX_WAIT_S, or fades them out over the SLOW_FADE_S before it where there is
+none; after it they come back as they would after a switch.
+
+Where the jukebox jumps, the beat it leaves fades out and the one it goes to fades in over the
+JUMP_FADE_S before it, each as much as the other is not: what is joined sounds alike, so the two
+add up to as loud as either, and nothing is cut. The way ahead is planned at least
+AHEAD_S on, so that the pauses of the vocals are known along it.
+
+It is driven by the output: each call renders the next frames, of any number, the same audio
+whatever they are cut into, and measures each stem as it played it (session_format.METER). The
+state wanted is set from another thread and taken up at the next beat.
+"""
+
+import queue
+from dataclasses import dataclass
+
+import numpy as np
+
+from adamus.realtime.jukebox import Jukebox
+from adamus.session_format import (
+    JUMP,
+    METER,
+    METER_HZ,
+    MUSIC_STARTS,
+    START,
+    SWITCH,
+    VOCALS_CHANGE,
+)
+from adamus.song_analysis import Analysis, rest_of
+from adamus.song_library import CHANNELS, FULL_SCALE
+from adamus.stems import VOICE, gain_of
+
+VOCAL_FADE_S = 0.1
+# The vocals come in where a line begins within MAX_WAIT_S, and finish their line where it ends
+# within OUT_WAIT_S: a line heard from its middle was heard as a fault, and so was one sung on for
+# seconds, or cut off at a breath within it (2026-12-01); the rest of the music tells the state at
+# once. Where no line ends or begins so near (half of the time going out in the songs of the
+# library, a quarter coming in, song_analysis) they fade slowly instead.
+MAX_WAIT_S = 8.0
+OUT_WAIT_S = 3.0
+SLOW_FADE_S = 2.0  # 3 s was heard as singing on, a dB-even 1.5 s as worse (2026-12-01)
+LOW, HIGH, GAIN = (METER.index(column) for column in ("low", "high", "gain"))
+JUMP_FADE_S = 0.02  # long enough not to click, short enough to end before the beat sounds
+AHEAD_S = MAX_WAIT_S + SLOW_FADE_S
+
+
+@dataclass(frozen=True)
+class Decision:
+    """What the music did: ``kind`` (session_format), following ``state``, at ``song_s`` of its
+    song."""
+
+    kind: str
+    state: str
+    song_s: float
+
+
+@dataclass(frozen=True)
+class Move:
+    """A gain going from ``start`` to ``end`` over ``length`` frames of the output from frame
+    ``begin`` of it, on an equal-power curve; before it ``start``, after it ``end``."""
+
+    begin: int
+    length: int
+    start: float
+    end: float
+
+    def at(self, frames: np.ndarray | int) -> np.ndarray:
+        x = np.clip((frames - self.begin) / self.length, 0.0, 1.0)
+        return np.sqrt(self.start**2 * (1 - x) + self.end**2 * x)
+
+
+class Mixer:
+    """Renders a song in stems at ``rate`` [frames x 2], mixed as described above. The stems
+    are 16-bit, all as long, in the song's order (song_library.stems_in); ``rng`` draws the way
+    the jukebox takes."""
+
+    def __init__(
+        self,
+        stems: dict[str, np.ndarray],
+        rate: int,
+        analysis: Analysis,
+        rng: np.random.Generator,
+    ) -> None:
+        self._stems = stems
+        self._rate = rate
+        frames = len(next(iter(stems.values())))
+        self._beats = np.minimum(np.round(np.array(analysis.beats) * rate).astype(int), frames)
+        self._pauses = frames_of(analysis.pauses, rate)  # the vocals change in these
+        self._gaps = frames_of(analysis.gaps, rate)  # and go out in these before a cut
+        self._fade = max(1, round(JUMP_FADE_S * rate))  # frames
+        self._kept = {(a, b): bool(kept) for a, b, kept in analysis.jumps}
+        rest = rest_of(analysis)
+        self.jukebox = Jukebox(rest.part, list(self._kept), rng)
+        self.rest = rest.gains  # how loud the stems of its bed play at rest
+        self._wanted = MUSIC_STARTS
+        self._playing = MUSIC_STARTS  # what the instruments follow
+        self._route = [self.jukebox.first]  # the beat that plays, and those planned after it
+        self._at = int(self._beats[self.jukebox.first])  # the next frame of the song to play
+        self._rendered = 0  # frames
+        self._moves = {name: still(gain_of(name, MUSIC_STARTS, self.rest)) for name in stems}
+        self._vocals_due: tuple[int, int, float] | None = None  # output frame, length, gain
+        self._meter = StemMeter(len(stems), rate)
+        self.decisions: queue.SimpleQueue[Decision] = queue.SimpleQueue()
+        self._plan()
+        self._decide(START, MUSIC_STARTS)
+
+    def want(self, state: str) -> None:
+        """The state the music is to follow from the next beat on."""
+        self._wanted = state
+
+    def render(self, frames: int) -> np.ndarray:
+        out = np.zeros((frames, CHANNELS), dtype=np.float32)
+        filled = 0
+        for _ in range(frames):  # each turn fills at least a frame
+            if filled == frames:
+                break
+            count = min(frames - filled, self._next_event() - self._rendered)
+            self._mix(out[filled : filled + count])
+            filled += count
+            self._at += count
+            self._rendered += count
+            self._happen()
+        return np.clip(out, -1.0, 1.0, out=out)  # the stems added up as their song was mixed
+
+    def measured(self) -> np.ndarray:
+        """The rows of the stems' meter (session_format.METER) since the last call."""
+        return self._meter.taken()
+
+    # --- the way through the song ---------------------------------------------------------
+
+    def _end(self, beat: int) -> int:
+        return int(self._beats[beat + 1])
+
+    def _plan(self) -> None:
+        """The way on, at least AHEAD_S beyond now."""
+        ahead = sum(length for *_, length in self._pieces())
+        wanted = round(AHEAD_S * self._rate)
+        for _ in range(wanted):  # a beat lasts a frame at least, so these are enough
+            if ahead >= wanted:
+                return
+            beat = self.jukebox.following(self._route[-1])
+            self._route.append(beat)
+            ahead += self._end(beat) - int(self._beats[beat])
+
+    def _jumps_next(self) -> bool:
+        return self._route[1] != self._route[0] + 1
+
+    def _beat_ends(self) -> int:
+        """The frame of the output the beat that plays ends at."""
+        return self._rendered + self._end(self._route[0]) - self._at
+
+    def _fade_begins(self) -> int:
+        """The frame of the output the fade into the beat jumped to begins at."""
+        return self._beat_ends() - self._fade
+
+    def _pieces(self) -> list[tuple[int, int, int]]:
+        """The way ahead from now, piece by piece: where each begins in the output and in the
+        song, and how long it is, in frames."""
+        pieces = [(self._rendered, self._at, self._beat_ends() - self._rendered)]
+        for beat in self._route[1:]:
+            begin = pieces[-1][0] + pieces[-1][2]
+            pieces.append((begin, int(self._beats[beat]), self._end(beat) - int(self._beats[beat])))
+        return pieces
+
+    # --- rendering --------------------------------------------------------------------------
+
+    def _next_event(self) -> int:
+        """The next frame of the output where something happens: a beat, the fade before a
+        jump, or the vocals' change due."""
+        events = [self._beat_ends()]
+        if self._jumps_next() and self._fade_begins() > self._rendered:
+            events.append(self._fade_begins())
+        if self._vocals_due is not None:
+            events.append(self._vocals_due[0])
+        return min(events)
+
+    def _mix(self, part: np.ndarray) -> None:
+        count = len(part)
+        frames = self._rendered + np.arange(count)
+        fade = self._fading(count)
+        played = []
+        for name, stem in self._stems.items():
+            gain = (self._moves[name].at(frames) / FULL_SCALE)[:, None]
+            sound = stem[self._at : self._at + count] * gain
+            if fade is not None:
+                into, leaving, coming = fade
+                sound = sound * leaving + from_frame(stem, into, count) * gain * coming
+            part += sound
+            played.append(sound.mean(axis=1))
+        self._meter.measure(played, frames, [self._moves[name] for name in self._stems])
+
+    def _fading(self, count: int) -> tuple[int, np.ndarray, np.ndarray] | None:
+        """Within the fade into the beat jumped to, for the next ``count`` frames: the frame of
+        the song the beat coming in is at, and how much of the one leaving and of the one coming
+        is heard [count x 1]; None outside it."""
+        if not (self._jumps_next() and self._rendered >= self._fade_begins()):
+            return None
+        left = self._beat_ends() - self._rendered  # frames of the fade still to come
+        coming = ((self._fade - left + np.arange(1, count + 1)) / self._fade)[:, None]
+        into = int(self._beats[self._route[1]]) - left
+        return into, 1 - coming, coming
+
+    def _happen(self) -> None:
+        """Whatever happens at the frame of the output the music has come to."""
+        if self._vocals_due is not None and self._vocals_due[0] == self._rendered:
+            self._change_vocals(self._vocals_due[1], self._vocals_due[2])
+        if self._at == self._end(self._route[0]):
+            jumped = self._jumps_next()
+            self._route.pop(0)
+            self._at = int(self._beats[self._route[0]])
+            if jumped:
+                self._decide(JUMP, self._playing)
+            self._plan()
+            self._on_beat()
+
+    # --- what the stems play ------------------------------------------------------------------
+
+    def _on_beat(self) -> None:
+        """What the instruments are to play since the last beat moves them over this beat, and
+        the vocals follow at their next pause."""
+        wanted = self._wanted
+        length = self._end(self._route[0]) - self._at
+        for name in self._stems:
+            gain = gain_of(name, wanted, self.rest)
+            if name != VOICE and gain != self._moves[name].end:
+                self._move(name, gain, length)
+        if wanted != self._playing:
+            self._playing = wanted
+            self._decide(SWITCH, wanted)
+        if VOICE in self._stems:
+            self._plan_vocals(gain_of(VOICE, wanted, self.rest))
+
+    def _plan_vocals(self, gain: float) -> None:
+        """Have the vocals go to ``gain`` at their next pause, or fade there, and out before a jump
+        that would cut them where they would sing across it so (see above). Planned on every beat,
+        a change still waiting finds its pause again, or is called off."""
+        self._vocals_due = None
+        move = self._moves[VOICE]
+        quick = round(VOCAL_FADE_S * self._rate)  # a change within a pause
+        fading = self._rendered < move.begin + move.length and move.length > quick
+        cut = self._cut_ahead()
+        if move.end == gain:
+            if cut is not None and move.at(cut) > 0:  # they would sing across it
+                self._out_before(cut, fading)
+            return
+        reach = self._rendered + (MAX_WAIT_S if gain > 0 else OUT_WAIT_S) * self._rate
+        pauses = [pause for pause in self._ahead(self._pauses) if pause[0] <= reach]
+        if gain > 0 and cut is not None:  # not in to sing a moment and go out again before it
+            sung = round(OUT_WAIT_S * self._rate)
+            pauses = [pause for pause in pauses if pause[0] > cut or cut - pause[1] >= sung]
+            if pauses:
+                self._vocals_at(pauses[0], gain)
+            return  # or in after the jump, as they would after a switch
+        pause = pauses[0] if pauses else None
+        if pause is None or (fading and pause[0] > self._rendered):
+            out_at = self._rendered + round(SLOW_FADE_S * self._rate)
+            if gain == 0 and cut is not None and out_at > cut:  # going out, not by the jump
+                self._out_before(cut, fading)
+            else:
+                self._change_vocals(round(SLOW_FADE_S * self._rate), gain)
+        elif gain == 0 and cut is not None and pause[0] > cut:
+            self._out_before(cut, fading)
+        else:  # coming in before a jump, they go out again before it, on a beat after
+            self._vocals_at(pause, gain)
+
+    def _out_before(self, cut: int, fading: bool) -> None:
+        """The vocals out before the jump whose fade begins at ``cut`` (a frame of the output): in
+        the last gap between words before it, or fading out by it where there is none, or as they
+        fade already."""
+        before = [gap for gap in self._ahead(self._gaps) if gap[0] <= cut]
+        if before and not fading:
+            self._vocals_at(before[-1], 0.0)
+            return
+        fade = round(SLOW_FADE_S * self._rate)
+        if cut - fade > self._rendered and not fading:
+            self._vocals_due = (cut - fade, fade, 0.0)
+        else:
+            self._change_vocals(cut - self._rendered, 0.0)
+
+    def _vocals_at(self, pause: tuple[int, int], gain: float) -> None:
+        """The vocals to ``gain`` in ``pause`` (frames of the output): at once if it has begun."""
+        begin = max(pause[0], self._rendered)
+        frames = min(round(VOCAL_FADE_S * self._rate), pause[1] - begin)
+        if begin == self._rendered:
+            self._change_vocals(frames, gain)
+        else:
+            self._vocals_due = (begin, frames, gain)
+
+    def _ahead(self, stretches: np.ndarray) -> list[tuple[int, int]]:
+        """``stretches`` of the song (pauses or gaps of the vocals, in frames) along the way ahead,
+        in frames of the output, each as long as it lasts there: the one they are in first, if
+        they are in one."""
+        found: list[tuple[int, int]] = []
+        for out, song, length in self._pieces():
+            for a, b in stretches:
+                begin, end = max(a, song), min(b, song + length)
+                if begin >= end:
+                    continue
+                begin, end = out + begin - song, out + end - song
+                if found and found[-1][1] == begin:  # it goes on across the beat
+                    found[-1] = (found[-1][0], end)
+                else:
+                    found.append((begin, end))
+        return [pause for pause in found if pause[1] > self._rendered]
+
+    def _cut_ahead(self) -> int | None:
+        """Where in the output the first jump ahead within MAX_WAIT_S that does not keep the
+        vocals begins its fade; None when there is none."""
+        reach = self._rendered + MAX_WAIT_S * self._rate
+        for (out, _, length), left, right in zip(
+            self._pieces(), self._route, self._route[1:], strict=False
+        ):
+            fade = out + length - self._fade
+            if fade > reach:
+                return None
+            if right != left + 1 and not self._kept[(left, right)]:
+                return max(fade, self._rendered + 1)
+        return None
+
+    def _change_vocals(self, frames: int, gain: float) -> None:
+        self._move(VOICE, gain, frames)
+        self._vocals_due = None
+        self._decide(VOCALS_CHANGE, self._playing)
+
+    def _move(self, name: str, gain: float, frames: int) -> None:
+        """Move the gain of the stem ``name`` from where it is to ``gain`` over ``frames``."""
+        now = float(self._moves[name].at(self._rendered))
+        self._moves[name] = Move(self._rendered, max(frames, 1), now, gain)
+
+    def _decide(self, kind: str, state: str) -> None:
+        self.decisions.put(Decision(kind, state, self._at / self._rate))
+
+
+class StemMeter:
+    """How each of ``stems`` stems played, slice by slice of the output at ``rate``: METER_HZ
+    rows a second, whatever the rate, each its lowest and highest sample and its gain at the end
+    of the slice (session_format.METER), the same whatever blocks it is measured in."""
+
+    def __init__(self, stems: int, rate: int) -> None:
+        self._rate = rate
+        self._rows = 0  # measured whole
+        self._row = np.zeros((stems, len(METER)), dtype=np.float32)
+        self._measured: list[np.ndarray] = []
+
+    def taken(self) -> np.ndarray:
+        """The rows measured whole since the last call [rows x stems * METER]."""
+        rows = np.array(self._measured, dtype=np.float32).reshape(-1, self._row.size)
+        self._measured = []
+        return rows
+
+    def measure(self, played: list[np.ndarray], frames: np.ndarray, gains: list[Move]) -> None:
+        """Each stem as ``played`` on ``frames`` of the output, at the ``gains`` it played at."""
+        done = 0
+        for _ in range(len(frames)):  # each turn measures at least a frame
+            if done == len(frames):
+                break
+            begin, end = int(frames[done]), self._row_begins(self._rows + 1)
+            count = min(len(frames) - done, end - begin)
+            first = begin == self._row_begins(self._rows)
+            for row, sound in zip(self._row, played, strict=True):
+                piece = sound[done : done + count]
+                low, high = float(piece.min()), float(piece.max())
+                row[LOW] = low if first else min(row[LOW], low)
+                row[HIGH] = high if first else max(row[HIGH], high)
+            done += count
+            if begin + count == end:
+                for row, gain in zip(self._row, gains, strict=True):
+                    row[GAIN] = float(gain.at(end - 1))
+                self._measured.append(self._row.ravel().copy())
+                self._rows += 1
+
+    def _row_begins(self, row: int) -> int:
+        """The frame of the output that row ``row`` begins with."""
+        return round(row * self._rate / METER_HZ)
+
+
+def from_frame(stem: np.ndarray, frame: int, count: int) -> np.ndarray:
+    """``count`` frames of ``stem`` from ``frame``, silent before its start."""
+    before = max(0, -frame)
+    return np.concatenate([np.zeros((min(before, count), stem.shape[1]), dtype=stem.dtype),
+                           stem[max(frame, 0) : max(frame + count, 0)]])  # fmt: skip
+
+
+def still(gain: float) -> Move:
+    """A gain that stays where it is."""
+    return Move(0, 1, gain, gain)
+
+
+def frames_of(stretches: list[list[float]], rate: int) -> np.ndarray:
+    """Stretches of the song, each [start_s, end_s], in frames."""
+    return np.round(np.array(stretches, dtype=float).reshape(-1, 2) * rate).astype(int)

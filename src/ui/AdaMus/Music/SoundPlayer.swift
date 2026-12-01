@@ -1,11 +1,17 @@
 // A sound played from where it is put on the output the system plays on, and paused or stopped;
-// where it is, and back at its start once it has played to its end. Apart from it, a stretch of
-// a sound played over and over from its start, as a part being marked is heard: by a player of
-// its own, so that the sound itself stops and stays where it was. The library plays the song it
-// shows so, wherever it is shown, and the overview the song of a session. One sound at a time:
-// what shows another sound shows it at its start, not playing.
+// where it is, and back at its start once it has played to its end. The library plays the song it
+// shows so, wherever it is shown, as its stems, each heard unless it is muted: one player of the
+// sounds of all its stems, mixed by their volumes; the overview plays the song of a session as it
+// is heard. One sound at a time: what shows another sound shows it at its start, not playing.
 import AVFoundation
 import Observation
+
+/// A sound to play: a song as it is heard, or as its stems played together when it has them.
+struct Sound: Hashable {
+    let url: URL
+    /// The sound of each of its stems, in their order; none to play it as it is heard.
+    let stems: [URL]
+}
 
 @MainActor @Observable
 final class SoundPlayer {
@@ -14,57 +20,53 @@ final class SoundPlayer {
     private var put = 0.0
     private var player: AVPlayer?
     /// The sound loaded: the one that plays, is paused or was put somewhere.
-    private var url: URL?
+    private var sound: Sound?
     /// The seeks asked for, and the last that has landed: until it has, the player still tells
     /// where it was before.
     private var seeks = 0
     private var landed = 0
     private var ended: (any NSObjectProtocol)?
     private var failed: NSKeyValueObservation?
-    /// The player of the stretch played over and over, the sound it plays, and the stretch,
-    /// while one plays.
-    private var looper: AVPlayer?
-    private var loopedSound: URL?
-    private var looped: ClosedRange<Double>?
-    private var loopEnded: (any NSObjectProtocol)?
-    /// Looks where the stretch is as it plays, to play it again from its start at its end.
-    private var loopWatch: Any?
-    private static let loopWatchEvery = CMTime(value: 1, timescale: 50)
+    private var stemTracks: [AVCompositionTrack] = []
+    /// The stems muted, by their place among them, and the sound they are of.
+    private var mutedStems: Set<Int> = []
+    private var mutedSound: Sound?
 
     /// Seconds into the sound, now: what the player tells, as it plays, which only what shows
-    /// it as it plays asks for (a TimelineView); where it was put, paused or ended otherwise.
+    /// it as it plays asks for (a TimelineView); where it was put, paused or ended otherwise, and
+    /// while its stems are still being read.
     var time: Double {
-        guard playing, landed == seeks, let player else { return put }
+        guard playing, landed == seeks, let player, player.currentItem != nil else { return put }
         return player.currentTime().seconds
     }
 
-    /// Whether the sound at ``url`` plays now.
-    func plays(_ url: URL) -> Bool {
-        playing && url == self.url
+    /// Whether the sound at ``sound`` plays now.
+    func plays(_ sound: Sound) -> Bool {
+        playing && sound == self.sound
     }
 
-    /// Seconds into the sound at ``url``: where it is, if it is the one loaded; its start if not.
-    func time(of url: URL) -> Double {
-        url == self.url ? time : 0
+    /// Seconds into the sound at ``sound``: where it is, if it is the one loaded; its start if not.
+    func time(of sound: Sound) -> Double {
+        sound == self.sound ? time : 0
     }
 
-    /// Whether a stretch of the sound at ``url`` plays over and over now.
-    func loops(_ url: URL) -> Bool {
-        looped != nil && url == loopedSound
+    /// The stems of ``sound`` that are muted, by their place among them.
+    func muted(in sound: Sound) -> Set<Int> {
+        sound == mutedSound ? mutedStems : []
     }
 
-    /// Seconds into the sound at ``url`` where the stretch played over and over is, while one
-    /// plays: within the stretch, also while it goes back to its start.
-    func loopTime(of url: URL) -> Double? {
-        guard let looped, let looper, url == loopedSound else { return nil }
-        return min(max(looper.currentTime().seconds, looped.lowerBound), looped.upperBound)
+    /// Mute the stem ``stem`` of the sound at ``sound``, or let it be heard again: at once, as it
+    /// plays; the stems of another sound are all heard again.
+    func mute(_ stem: Int, in sound: Sound, _ muting: Bool) {
+        if sound != mutedSound { (mutedStems, mutedSound) = ([], sound) }
+        if muting { mutedStems.insert(stem) } else { mutedStems.remove(stem) }
+        if sound == self.sound { player?.currentItem?.audioMix = mix() }
     }
 
-    /// Play the sound at ``url`` on from where it is put: where it was paused or a seek put it,
+    /// Play the sound at ``sound`` on from where it is put: where it was paused or a seek put it,
     /// at its beginning once it was stopped or played to its end, or another was loaded.
-    func play(_ url: URL) {
-        endLoop()
-        if url != self.url { load(url) }
+    func play(_ sound: Sound) {
+        if sound != self.sound { load(sound) }
         player?.play()
         playing = true
     }
@@ -75,115 +77,123 @@ final class SoundPlayer {
         playing = false
     }
 
-    /// Put the sound at ``url`` at ``seconds``, playing or not; another sound loaded stops.
-    func seek(to seconds: Double, in url: URL) {
-        if url != self.url { load(url) }
+    /// Pause the sound at ``sound`` if it plays; play it if not, as its play button does.
+    func toggle(_ sound: Sound) {
+        if plays(sound) { pause() } else { play(sound) }
+    }
+
+    /// Put the sound at ``sound`` at ``seconds``, playing or not; another sound loaded stops.
+    func seek(to seconds: Double, in sound: Sound) {
+        if sound != self.sound { load(sound) }
         put = max(0, seconds)
         seeks += 1
         let seek = seeks
-        player?.seek(
+        guard let player, player.currentItem != nil else {  // its stems are still being read
+            landed = seeks
+            return
+        }
+        player.seek(
             to: CMTime(seconds: put, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero
         ) { [weak self] _ in
             Task { @MainActor in self?.landed = max(self?.landed ?? 0, seek) }
         }
     }
 
-    /// Play the stretch ``range`` of the sound at ``url`` over and over from its start, until
-    /// ``endLoop``; the sound itself stops where it is. A stretch that changes as it plays plays
-    /// on where it is, while that is in it.
-    func loop(_ range: ClosedRange<Double>, in url: URL) {
-        if playing { pause() }
-        if url != loopedSound { loadLoop(url) }
-        guard let looper else { return }
-        let restart = looped == nil || !range.contains(looper.currentTime().seconds)
-        looped = range
-        if restart {
-            again()
-            looper.play()
-        }
-    }
-
-    /// Stop the stretch played over and over.
-    func endLoop() {
-        looper?.pause()
-        looped = nil
-    }
-
-    /// Stop and forget the sound, and the stretch: played again, it starts at its beginning.
+    /// Stop and forget the sound: played again, it starts at its beginning.
     func stop() {
         player?.pause()
         if let ended { NotificationCenter.default.removeObserver(ended) }
         ended = nil
         failed = nil
         player = nil
-        url = nil
+        sound = nil
         playing = false
         put = 0
         landed = seeks
-        forgetLoop()
+        stemTracks = []
     }
 
-    private func load(_ url: URL) {
+    private func load(_ sound: Sound) {
         stop()
-        let player = AVPlayer(url: url)
+        self.sound = sound
+        if sound.stems.isEmpty {
+            let item = AVPlayerItem(url: sound.url)
+            let player = AVPlayer(playerItem: item)
+            self.player = player
+            watch(item, of: sound, in: player)
+        } else {
+            let player = AVPlayer()
+            self.player = player
+            Task { await loadStems(of: sound, into: player) }
+        }
+    }
+
+    /// The stems of ``sound`` played together, each at its volume; then it plays on as it was
+    /// asked meanwhile.
+    private func loadStems(of sound: Sound, into player: AVPlayer) async {
+        do {
+            // the files are kept until their tracks are in the song: a track of a file gone is
+            // not put in
+            let files = sound.stems.map { AVURLAsset(url: $0) }
+            var stems: [AVAssetTrack] = []
+            var length = CMTime.positiveInfinity
+            for file in files {  // as long as the shortest, which has all of its own to give
+                guard let track = try await file.loadTracks(withMediaType: .audio).first
+                else { throw AVError(.unknown) }
+                stems.append(track)
+                length = min(length, try await track.load(.timeRange).duration)
+            }
+            let song = AVMutableComposition()
+            var kept: [AVCompositionTrack] = []
+            for track in stems {
+                guard
+                    let stem = song.addMutableTrack(
+                        withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+                else { throw AVError(.unknown) }  // each stem in its place, or none
+                try stem.insertTimeRange(CMTimeRange(start: .zero, duration: length), of: track, at: .zero)
+                kept.append(stem)
+            }
+            withExtendedLifetime(files) {}
+            guard self.player === player else { return }  // a newer sound
+            stemTracks = kept
+            let item = AVPlayerItem(asset: song)
+            item.audioMix = mix()
+            player.replaceCurrentItem(with: item)
+            watch(item, of: sound, in: player)
+            seek(to: put, in: sound)
+            if playing { player.play() }
+        } catch {
+            if self.player === player { stop() }
+        }
+    }
+
+    /// Back at its start once ``item`` has played to its end; stopped when it cannot be played.
+    private func watch(_ item: AVPlayerItem, of sound: Sound, in player: AVPlayer) {
         ended = NotificationCenter.default.addObserver(
-            forName: AVPlayerItem.didPlayToEndTimeNotification, object: player.currentItem, queue: .main
+            forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.pause()
-                self?.seek(to: 0, in: url)
+                self?.seek(to: 0, in: sound)
             }
         }
-        failed = player.currentItem?.observe(\.status) { [weak self, weak player] item, _ in
+        failed = item.observe(\.status) { [weak self, weak player] item, _ in
             guard item.status == .failed else { return }
             Task { @MainActor in
                 if let self, self.player === player { self.stop() }  // not a newer sound
             }
         }
-        self.player = player
-        self.url = url
     }
 
-    /// A player of its own for the stretches of the sound at ``url``, beside that of the sound,
-    /// which stays where it is.
-    private func loadLoop(_ url: URL) {
-        forgetLoop()
-        let looper = AVPlayer(url: url)
-        loopEnded = NotificationCenter.default.addObserver(
-            forName: AVPlayerItem.didPlayToEndTimeNotification, object: looper.currentItem, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.looped != nil else { return }
-                self.again()
-                self.looper?.play()
-            }
+    /// The volume of each stem: none for those muted.
+    private func mix() -> AVAudioMix? {
+        guard let sound, !sound.stems.isEmpty else { return nil }
+        let mix = AVMutableAudioMix()
+        mix.inputParameters = stemTracks.enumerated().map { index, track in
+            let volume = AVMutableAudioMixInputParameters(track: track)
+            volume.setVolume(muted(in: sound).contains(index) ? 0 : 1, at: .zero)
+            return volume
         }
-        loopWatch = looper.addPeriodicTimeObserver(forInterval: Self.loopWatchEvery, queue: .main) {
-            [weak self] at in
-            MainActor.assumeIsolated {
-                guard let self, let looped = self.looped, at.seconds >= looped.upperBound else { return }
-                self.again()
-            }
-        }
-        self.looper = looper
-        loopedSound = url
-    }
-
-    private func forgetLoop() {
-        endLoop()
-        if let loopWatch { looper?.removeTimeObserver(loopWatch) }
-        if let loopEnded { NotificationCenter.default.removeObserver(loopEnded) }
-        loopWatch = nil
-        loopEnded = nil
-        looper = nil
-        loopedSound = nil
-    }
-
-    /// The stretch played again from its start.
-    private func again() {
-        guard let looper, let looped else { return }
-        looper.seek(
-            to: CMTime(seconds: looped.lowerBound, preferredTimescale: 1000), toleranceBefore: .zero,
-            toleranceAfter: .zero)
+        return mix
     }
 }

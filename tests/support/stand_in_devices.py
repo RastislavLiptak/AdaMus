@@ -7,18 +7,22 @@ import numpy as np
 import soundfile
 from brainflow.board_shim import BoardShim
 
-from adamus import constants as c
 from adamus.config import Board
 from adamus.errors import AdamusError
 from adamus.realtime.eeg_source import electrodes_of_headset
-from adamus.realtime.song_sequencer import Decision
-from adamus.session_format import START, SWITCH
+from adamus.realtime.song_mixer import Decision
+from adamus.session_format import METER_HZ, MUSIC_STARTS, START, SWITCH
+from adamus.song_analysis import rest_of
+from adamus.stems import STEMS_FILE, gain_of
+from tests.support import stand_in_songs
 from tests.support.stand_in_songs import ARTIST, SONG, place_song
 
 MUSE_2 = 38  # BrainFlow board id
+REST = rest_of(stand_in_songs.analysis()).gains  # how the stand-in song plays at rest
 NUDGE_S = 1e-6  # every reading of the stand-in clock moves it on by this much
 CHUNK = 64  # samples a poll of a stand-in source delivers at most
 MUSIC_RATE = 8000  # Hz of the silence the stand-in music records
+TONE = 0.25  # the peak of each stem of the stand-in music at a gain of 1
 
 
 TV, SPEAKERS = "TV", "MacBook Pro Speakers"  # the audio outputs of the stand-in Mac
@@ -111,18 +115,20 @@ class StandInSource:
 class StandInMusic:
     """Stands in for the song player: notes the state it is told at every step and plays
     nothing. It switches as soon as it is told another state, where the player waits for the
-    end of a beat. Started, it copies the song in the folder ``song`` into the session, as the
+    end of a beat. Prepared, it copies the song in the folder ``song`` into the session, as the
     player does, or places the stand-in song there; stopped, it records silence as long as it
-    played, as the player records what it played."""
+    played, as the player records what it played, and its stems as a tone each, as loud as the
+    gain of the state it followed then."""
 
     def __init__(
         self, clock: StandInClock, fail_after_steps: int | None = None,
-        fail_to_start: str = "", song: Path | None = None,
+        fail_to_prepare: str = "", song: Path | None = None,
     ) -> None:  # fmt: skip
         self.output = SPEAKERS
         self.song = song
         self.states: list[str] = []  # what it was told, step by step
         self.recording: Path | None = None
+        self.stems: Path | None = None
         self.started = self.stopped = 0
         self.problem_said: str | None = None  # as the test sets it
         self.dropouts = 0
@@ -130,33 +136,43 @@ class StandInMusic:
         self._began = 0.0
         self._went_on = 0.0  # monotonic: the player counts what it played, not the time of day
         self._fail_after_steps = fail_after_steps
-        self._fail_to_start = fail_to_start
+        self._fail_to_prepare = fail_to_prepare
         self._made: list[Decision] = []
+        self._switched: list[tuple[float, str]] = []  # (s of output, state) as it followed
+        self._playing = MUSIC_STARTS
 
-    def start(self, recording: Path, song: Path) -> float:
-        if self._fail_to_start:
-            raise AdamusError(self._fail_to_start)
-        self.started += 1
+    def prepare(self, song: Path) -> None:
+        if self._fail_to_prepare:
+            raise AdamusError(self._fail_to_prepare)
         if self.song is None:
             place_song(song.parent, song.name, title=SONG, artist=ARTIST)
         else:
             shutil.copytree(self.song, song)
-        self.recording = recording
+
+    @property
+    def rest(self) -> dict[str, float]:
+        return REST
+
+    def start(self, recording: Path, stems: Path) -> float:
+        self.started += 1
+        self.recording, self.stems = recording, stems
         self._began = self._clock.now()
         self._went_on = self._clock.monotonic()
-        self._made.append(Decision(0.0, START, c.REST, None, 0.0))
-        self._playing = c.REST
+        self._made.append(Decision(START, MUSIC_STARTS, 0.0))
+        self._switched = [(0.0, MUSIC_STARTS)]
+        self._playing = MUSIC_STARTS
         return self._began
 
-    def want(self, mark: str) -> None:
+    def want(self, state: str) -> None:
         limit = self._fail_after_steps
         if limit is not None and len(self.states) >= limit:
             raise OSError("the output is gone")
-        self.states.append(mark)
-        if mark != self._playing:
+        self.states.append(state)
+        if state != self._playing:
             out_s = self._clock.now() - self._began
-            self._made.append(Decision(out_s, SWITCH, mark, out_s, out_s))
-            self._playing = mark
+            self._made.append(Decision(SWITCH, state, out_s))  # the song played on so far
+            self._switched.append((out_s, state))
+            self._playing = state
 
     def decisions(self) -> list[Decision]:
         made, self._made = self._made, []
@@ -170,6 +186,16 @@ class StandInMusic:
         if self.recording is not None and self.stopped == 1:
             played = round((self._clock.monotonic() - self._went_on) * MUSIC_RATE)
             soundfile.write(self.recording, np.zeros((played, 2)), MUSIC_RATE, subtype="PCM_16")
+            self._write_stems(played / MUSIC_RATE)
+
+    def _write_stems(self, seconds: float) -> None:
+        assert self.stems is not None, "stopped after it started"
+        rows = []
+        for row in range(round(seconds * METER_HZ)):
+            state = [s for at, s in self._switched if at <= row / METER_HZ][-1]
+            gains = [gain_of(name, state, REST) for name in STEMS_FILE]  # the stand-in song's
+            rows.append([value for gain in gains for value in (-TONE * gain, TONE * gain, gain)])
+        np.array(rows, dtype=np.float32).tofile(self.stems)
 
 
 class StopWhen:

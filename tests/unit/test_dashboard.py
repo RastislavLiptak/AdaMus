@@ -27,7 +27,7 @@ from adamus.server.dashboard_sections import (
     setting_value,
 )
 from adamus.server.songs import song_view
-from adamus.session_format import read_jsonl
+from adamus.session_format import EVENT_MUSIC_START, read_jsonl
 from adamus.song_library import song_in
 from tests.support.stand_in_songs import ARTIST, SONG
 
@@ -86,11 +86,12 @@ DETAILS = {
     "Music": [
         "Audio Output", "Control Latency (Median)", "Control Latency (95th Percentile)",
         "Control Latency (Maximum)", "Interval Between Steps (Median)",
-        "Interval Between Steps (95th Percentile)", "Music Following Focus (Spearman)",
-        "Music Lag", "Time to Audible Focus On", "Time to Audible Focus Off", "Audio Dropouts",
-        "Jumps in the Song",
+        "Interval Between Steps (95th Percentile)", "Music Response (Median)",
+        "Music Response (95th Percentile)", "Music Response (Maximum)",
+        "Music Follows Control (Correlation)", "Music Tells States Apart (AUC)",
+        "Time to Music in Focus", "Time to Music at Rest", "Audio Dropouts",
     ],
-    "Music Source": ["Title", "Artist", "Length", "Marked Rest", "Marked Focus"],
+    "Music Source": ["Title", "Artist", "Length"],
     "Processing": [
         "Processing Time (Median)", "Processing Time (95th Percentile)",
         "Processing Time (Maximum)",
@@ -220,7 +221,10 @@ def test_the_music_facts_are_those_of_the_metrics(dashboard, played):
     metrics = json.loads((played.directory / c.FILE_METRICS).read_text())
     assert music["Control Latency (Median)"][0] == metrics["control_latency_s"]["median"]
     assert music["Control Latency (95th Percentile)"][0] == metrics["control_latency_s"]["p95"]
-    assert music["Music Following Focus (Spearman)"][0] == metrics["music_response"]["rho"]
+    assert music["Music Response (Median)"] == (metrics["music_response_s"]["median"], "duration")
+    following = metrics["music_following"]
+    assert music["Music Follows Control (Correlation)"] == (following["r"], "decimal")
+    assert music["Music Tells States Apart (AUC)"] == (following["auc"], "decimal")
     assert music["Audio Dropouts"] == (metrics["audio_dropouts"]["count"], "count")
 
 
@@ -344,7 +348,7 @@ def test_metrics_that_could_not_be_computed_are_unknown_and_the_reason_is_given(
     dashboard = dashboard_of(copied, None, True)
     assert dashboard.problem == "no filtered.f32" and dashboard.pending == PENDING
     assert PENDING == "Computing the metrics of the session"  # as the overview says it
-    assert facts(dashboard, "Music")["Music Lag"] == (None, "duration")
+    assert facts(dashboard, "Music")["Music Response (Median)"] == (None, "duration")
     assert [row[4].value for row in table(dashboard, "Blocks").rows] == [None] * 3
 
 
@@ -395,26 +399,29 @@ def test_the_first_look_is_the_main_results(dashboard, played):
     session = load_session_folder(played.directory)
     statistics = statistics_of(session)
     metrics = json.loads((played.directory / c.FILE_METRICS).read_text())
-    shown = {h.title: (h.value.value, h.value.format) for h in dashboard.highlights}
+    rows = [[(h.title, h.value.value, h.value.format) for h in row] for row in dashboard.highlights]
     focus = statistics.focus
     assert focus is not None
-    assert shown == {
-        "Focus Detected": (focus.focus_found, "percent"),
-        "Rest Detected": (focus.rest_found, "percent"),
-        "Music Lag": (metrics["music_response"]["lag_s"], "duration"),
-        "Music Follows Detection": (metrics["music_response"]["rho"], "decimal"),
-        "Usable Signal": (statistics.usable_share, "percent"),
-    }  # fmt: skip
-    captions = {h.title: h.caption for h in dashboard.highlights}
+    assert rows == [
+        [("Focus Detected", focus.focus_found, "percent"),
+         ("Rest Detected", focus.rest_found, "percent"),
+         ("Usable Signal", statistics.usable_share, "percent")],
+        [("Music Response", metrics["music_response_s"]["median"], "duration"),
+         ("Music Follows Control", metrics["music_following"]["r"], "decimal"),
+         ("Music Tells States Apart", metrics["music_following"]["auc"], "decimal")],
+    ]  # fmt: skip  # in a row the signal and its detection, in another the music
+    every = [h for row in dashboard.highlights for h in row]
+    captions = {h.title: h.caption for h in every}
     assert captions["Focus Detected"].endswith(f" · {focus.focus_blocks_on} of 1 block")
     assert captions["Rest Detected"].endswith(f" · {focus.rest_blocks_off} of 2 blocks")
     assert all(captions.values())  # each says what it means
     # the interface writes numbers as the computer's language does; a caption cannot
-    assert not [h.caption for h in dashboard.highlights if re.search(r"\d[.,]\d", h.caption)]
-    kinds = {h.title: h.colour for h in dashboard.highlights}
+    assert not [h.caption for h in every if re.search(r"\d[.,]\d", h.caption)]
+    kinds = {h.title: h.colour for h in every}
     assert kinds["Focus Detected"] == "orange" and kinds["Usable Signal"] == "teal"
     assert kinds["Rest Detected"] == "indigo"  # as the timeline draws them
-    assert {kinds[t] for t in ("Music Follows Detection", "Music Lag")} == {"pink"}  # one kind
+    music = ("Music Response", "Music Follows Control", "Music Tells States Apart")
+    assert {kinds[t] for t in music} == {"pink"}  # one kind
 
 
 def test_a_session_that_cannot_be_read_has_no_first_look(copied):
@@ -448,13 +455,10 @@ def test_a_recording_of_a_person_the_focus_model_learned_from_is_cautioned_of(co
 
 
 def test_the_overview_has_the_song_the_session_kept_as_it_was_then(dashboard, played):
-    """Its own copy, whatever the library does with the song later: its sound, its parts as
-    they were marked, its title, artist and picture."""
+    """Its own copy, whatever the library does with the song later: its sound, its title,
+    artist and picture."""
     assert dashboard.song == song_view(song_in(played.directory / c.SONG_DIR))
     assert dashboard.song is not None and dashboard.song.title == SONG
-    assert [(p.mark, p.title, p.colour) for p in dashboard.song.parts] == [
-        (c.REST, "Rest", "indigo"), (c.FOCUS, "Focus", "orange"),
-    ]  # fmt: skip
     assert "Music" not in summary(dashboard)  # the song has its own box, under the results
 
 
@@ -464,29 +468,20 @@ def test_the_details_say_what_the_session_kept_of_its_song(dashboard, played):
         "Title": (SONG, "text"),
         "Artist": (ARTIST, "text"),
         "Length": (song.duration_s, "duration"),
-        "Marked Rest": (song.duration_s / 2, "duration"),
-        "Marked Focus": (song.duration_s / 2, "duration"),
     }
-    assert facts(dashboard, "Music")["Jumps in the Song"] == (0, "count")  # switched in place
-
-
-def test_only_a_move_to_another_place_of_the_song_is_a_jump(copied):
-    went = [
-        ("start", c.REST, None, 0.0),  # where it began
-        ("continue", c.REST, 8.0, 20.0),  # the part ran out: elsewhere
-        ("switch", c.FOCUS, 24.0, 24.0),  # the song itself went on into focus
-        ("switch", c.REST, 30.0, 4.0),  # elsewhere
-    ]
-    lines = [{"t": 1.0 + i, "n": i, "kind": kind, "mark": mark, "from_s": a, "to_s": b}
-             for i, (kind, mark, a, b) in enumerate(went)]  # fmt: skip
-    text = "".join(json.dumps(line) + c.LINE_END for line in lines)
-    (copied / c.FILE_MUSIC).write_text(text, encoding="utf-8")
-    jumps = facts(dashboard_of(copied, None, False), "Music")["Jumps in the Song"]
-    assert jumps == (2, "count")
 
 
 def test_a_session_that_kept_no_song_has_none_on_its_overview_nor_in_its_details(copied):
     shutil.rmtree(copied / c.SONG_DIR)
+    shown = dashboard_of(copied, None, False)
+    assert shown.song is None and "Music Source" not in [s.title for s in shown.sections]
+
+
+def test_a_session_whose_music_never_began_shows_no_song_though_it_was_copied(copied):
+    """The song is copied before the session starts; a start that failed played none."""
+    events = [e for e in read_jsonl(copied / c.FILE_EVENTS) if e["type"] != EVENT_MUSIC_START]
+    (copied / c.FILE_EVENTS).write_text("".join(json.dumps(e) + "\n" for e in events))
+    assert (copied / c.SONG_DIR / c.FILE_SONG).is_file()
     shown = dashboard_of(copied, None, False)
     assert shown.song is None and "Music Source" not in [s.title for s in shown.sections]
 
@@ -504,11 +499,13 @@ def test_only_a_serial_number_not_given_is_the_first_headset_found(path, raw, sh
 
 def test_the_main_results_say_what_they_mean_also_without_a_clean_step(played):
     statistics = statistics_of(load_session_folder(played.directory))
-    captions = [h.caption for h in highlights_of(replace(statistics, focus=None), {})]
-    assert captions == [
-        "of the steps of focus blocks", "of the steps of rest blocks",
-        "until the music followed the detection", "Spearman ρ, 1 when it follows every change",
-        "of the steps clean enough to use",
+    rows = highlights_of(replace(statistics, focus=None), {})
+    assert [[h.caption for h in row] for row in rows] == [
+        ["of the steps of focus blocks", "of the steps of rest blocks",
+         "of the steps clean enough to use"],
+        ["from a switch until every stem plays it, the median",
+         "how its loudness rises and falls with focus, over 5 s",
+         "chance a step of focus sounds louder than one of rest"],
     ]  # fmt: skip
 
 

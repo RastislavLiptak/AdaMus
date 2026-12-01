@@ -28,6 +28,16 @@ enum Metrics {
     static let lastWords = CGSize(width: 640, height: 240)  // what a program that ended printed
     static let cornerRadius: CGFloat = 8  // of a box of text
 
+    /// A song of the library, beside the list (SongView).
+    enum SongPage {
+        static let cover: CGFloat = 160
+        static let widest: CGFloat = 1100  // of what it shows; in the middle of a wider window
+        static let songTrack: CGFloat = 48
+        static let stemTrack: CGFloat = 28
+        static let muted = 0.35  // how strongly the track of a stem muted shows
+        static let symbol: CGFloat = 20  // the width of the symbol of a row of the mixer
+    }
+
     /// A song or the music of a session: its cover and its sound track.
     enum Sound {
         static let cover: CGFloat = 140
@@ -37,7 +47,6 @@ enum Metrics {
         static let bar: CGFloat = 3  // the width of a bar of the track, whatever its width
         static let barGap: CGFloat = 2
         static let grab: CGFloat = 12  // beside the track, where a drag along it may begin
-        static let hitRegion: CGFloat = 28  // the least height of a button of the menu over a stretch
         static let leastBar: CGFloat = 0.08  // a silent slice still shows, this high of the track
         static let unplayed = 0.38  // how strongly what is still to play shows
         static let playhead: CGFloat = 2.5
@@ -45,12 +54,6 @@ enum Metrics {
         static let coverRounding: CGFloat = 0.06  // of the side of a cover, its corners
         static let noteShare: CGFloat = 0.4  // of the side of a cover without a picture, its note
         static let thumbnail: CGFloat = 40  // a cover in a list
-        static let magnet: CGFloat = 8  // a drag's end this near the edge of a part clings to it
-        static let markingTrack: CGFloat = 96  // the track where the parts are marked
-        static let zoomStep = 2.0
-        static let mostZoom = 64.0
-        static let selected = 0.35  // how strongly a stretch selected shows over the track
-        static let leastDrag: CGFloat = 3  // a press moved less selects nothing: a click
     }
 
     static let summaryColumn: CGFloat = 180  // the narrowest a fact of the overview goes
@@ -71,6 +74,7 @@ enum Metrics {
         static let curve: CGFloat = 56
         static let strip = Metrics.strip + Metrics.Spacing.line  // what a strip adds to a curve
         static let signal: CGFloat = 80  // a signal or the sound
+        static let clips = signal * 3 / 4  // a sound in clips, under the sound
     }
 
     static let trackNames: CGFloat = 160  // the column of the names of the tracks
@@ -81,6 +85,8 @@ enum Metrics {
     static let bandTitleInset: CGFloat = 4  // of the title of a span, from its edges
     static let strip: CGFloat = 14  // the spans of time along the top of a curve
     static let curveLine: CGFloat = 1.5
+    static let clipInset: CGFloat = 2  // of a clip of a sound, from the edges of its lane
+    static let clipCorner: CGFloat = 4
     static let referenceLine: CGFloat = 1  // dashed, across a chart at its reference
     static let referenceDash: [CGFloat] = [3, 3]
     static let tickSpacing: CGFloat = 72  // the least between two labelled times of the ruler

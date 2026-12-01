@@ -60,7 +60,10 @@ struct RealProgramTests {
                 let envelope = try await api.samples(of: audio.id, in: played.id)
                 #expect(envelope.count == 2 * audio.buckets)
                 let (sound, answer) = try await URLSession.shared.data(from: api.soundURL(of: audio.id, in: played.id))
-                #expect((answer as? HTTPURLResponse)?.statusCode == 200 && sound.count > 44)  // more than a header
+                #expect((answer as? HTTPURLResponse)?.statusCode == 200 && sound.count > 44)
+            case .clips(let clips):  // a stem of the music: drawn, not played
+                let envelope = try await api.samples(of: clips.id, in: played.id)
+                #expect(envelope.count == 2 * clips.buckets && !clips.clips.isEmpty)
             case .curve:
                 continue
             }
@@ -68,7 +71,7 @@ struct RealProgramTests {
         let model = TimelineModel(timeline: timeline) { api.soundURL(of: $0, in: played.id) }
         try await model.load { try await api.samples(of: $0, in: played.id) }
         let sampled = timeline.groups.flatMap(\.tracks).filter {
-            if case .signal = $0 { true } else if case .audio = $0 { true } else { false }
+            if case .curve = $0 { false } else { true }
         }
         #expect(Set(model.pyramids.byTrack.keys) == Set(sampled.map(\.id)))  // each drawn, none left out
         for pyramid in model.pyramids.byTrack.values.joined() {
@@ -170,38 +173,45 @@ struct RealProgramTests {
         let api = RealProgram.api
         let library = LibraryModel(api: api)
         await library.load()
-        #expect(library.listProblem == nil && library.marks.map(\.title) == ["Rest", "Focus"])
-        #expect(library.unmarked == "Unmarked")
+        #expect(library.listProblem == nil)
         let song = try #require(library.songs.first { $0.title == "Stand-in Song" })
-        #expect(song.parts.map(\.title) == ["Rest", "Focus"])
-        // marked where it is put, in a draft, which leaves the song as it is until it is kept
+        // a draft leaves the song as it is until it is kept
         await library.edit(song.id)
-        try await library.mark(1.2...3.9, as: "FOCUS")
-        let marked = try #require(library.draft?.song)
-        #expect(marked.parts.map(\.title) == ["Rest", "Focus", "Rest", "Focus"])
-        #expect(marked.parts[1].startS == 1.2 && marked.parts[1].endS == 3.9)
-        let (draftSound, _) = api.draftFiles(marked)
-        let draftLength = try await AVURLAsset(url: draftSound).load(.duration).seconds
-        #expect(abs(draftLength - song.lengthS) < 0.1)
+        #expect(library.draft?.song.title == song.title && library.draft?.of == song.id)
         await library.discard()
         await library.load()
-        #expect(library.songs.first { $0.id == song.id }?.parts == song.parts)
-        // what is not a song is refused, as the program says why
+        #expect(library.songs.first { $0.id == song.id } == song)
+        // a sound that is no Stems file is refused, as the program says why
         await library.add(try silence())
-        #expect(library.draft == nil && library.problem?.contains("no beat") == true)
+        #expect(library.draft == nil && library.problem?.contains("is not a song") == true)
         // kept under another title and artist, then given back as it was
         await library.edit(song.id)
         try await library.keep(title: "Tokyo", artist: "The Clause", picture: nil)
         #expect(library.selected.map { [$0.title, $0.artist] } == ["Tokyo", "The Clause"])
-        #expect(library.selected?.cover == song.cover && library.selected?.parts == song.parts)  // its own picture
+        #expect(library.selected?.cover == song.cover)  // its own picture
         await library.edit(song.id)
         try await library.keep(title: song.title, artist: "", picture: nil)
         // its sound and picture, as a player and an image ask for them, without a header
         let (sound, cover) = api.song(song)
-        let length = try await AVURLAsset(url: sound).load(.duration).seconds
+        let length = try await AVURLAsset(url: sound.url).load(.duration).seconds
         #expect(abs(length - song.lengthS) < 0.1)
+        for stem in sound.stems {  // each stem as long as the song
+            #expect(abs(try await AVURLAsset(url: stem).load(.duration).seconds - song.lengthS) < 0.1)
+        }
         let (picture, given) = try await URLSession.shared.data(from: try #require(cover))
         #expect((given as? HTTPURLResponse)?.statusCode == 200 && picture.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+        // its stems, played together, one of them muted as they play
+        // as the app shows them, each muted by its place among the stems of the song
+        #expect(song.stems.map(\.title) == ["Drums", "Bass", "Vocals", "Other"])
+        #expect(song.stems.map(\.track) == [0, 1, 3, 2])
+        let player = library.player
+        defer { player.stop() }
+        player.mute(0, in: sound, true)
+        player.play(sound)
+        for _ in 0..<50 where player.time(of: sound) < 0.5 { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(player.plays(sound) && player.time(of: sound) >= 0.5, "its stems play")
+        player.mute(0, in: sound, false)
+        #expect(player.plays(sound) && player.muted(in: sound).isEmpty)
     }
 
     @Test func aNewSessionFromTheFormRunsToItsEndAndIsDeletedAgain() async throws {
@@ -221,9 +231,9 @@ struct RealProgramTests {
         await form.library.load()
         let song = try #require(form.library.songs.first { $0.title == "Stand-in Song" })
         form.choose(song: song.id)
-        let (sound, answer) = try await URLSession.shared.data(from: api.song(song).sound)
+        let (sound, answer) = try await URLSession.shared.data(from: api.song(song).sound.url)
         #expect((answer as? HTTPURLResponse)?.statusCode == 200 && sound.count > 100_000)
-        #expect(sound.prefix(4) == Data("RIFF".utf8))  // a WAV, which the player and the program read
+        #expect(sound.dropFirst(4).prefix(4) == Data("ftyp".utf8))  // the song as it is heard, an MP4 file
         form.chosenSource = form.form?.sources.first { !$0.live }?.id
         await form.checkChoice()
         #expect(form.recording != nil && form.check?.problem == nil)
@@ -247,9 +257,10 @@ struct RealProgramTests {
         // its overview has the song it kept, as the library had it, which a player and an image
         // take as they are
         let source = try #require(try await api.dashboard(of: id).song)
-        #expect(source.title == "Stand-in Song" && source.cover != nil && source.parts == song.parts)
+        #expect(source.title == "Stand-in Song" && source.cover != nil && source.lengthS == song.lengthS)
         let (kept, cover) = api.song(ofSession: id, source)
-        let length = try await AVURLAsset(url: kept).load(.duration).seconds
+        #expect(kept.stems.isEmpty)  // the overview plays it as it is heard
+        let length = try await AVURLAsset(url: kept.url).load(.duration).seconds
         #expect(abs(length - source.lengthS) < 0.1)
         // played from where it was put, to its end, then again from its beginning
         let player = SoundPlayer()

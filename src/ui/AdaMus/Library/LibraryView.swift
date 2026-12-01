@@ -2,11 +2,12 @@
 // a new session to choose its song: the songs in a sidebar, as Apple Music lists them (the
 // cover, the title and the artist under it), the one selected beside it (HIG "Sidebars", "Split
 // views"). A song is added with the button at the foot of the sidebar, as a session is, and
-// changed in the editor, a sheet over the window (SongEditor), where a song added is first
-// marked before it goes into the library; it is deleted as a session is: with its context
-// menu, Edit ▸ Delete, the Delete key or the toolbar's button, then confirmed, as it cannot be
-// undone (HIG "Alerts"). While the form asks for a song and one is selected, Choose at the foot
-// of the window takes it; otherwise the window has no foot.
+// changed in the editor, a sheet over the window (SongEditor), where a song added (a Stems file,
+// or a folder of multitracks as MoisesDB holds a song) is first named before it goes into the
+// library; it is deleted as a session is: with its context menu, Edit ▸ Delete, the Delete key
+// or the toolbar's button, then confirmed, as it cannot be undone (HIG "Alerts"). While the form
+// asks for a song and one is selected, Choose at the foot of the window takes it; otherwise the
+// window has no foot.
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -16,13 +17,17 @@ struct LibraryWindow: View {
     @Environment(Program.self) private var program
 
     var body: some View {
-        if let library = program.library {
-            LibraryView(library: library)
-        } else {
-            ContentUnavailableView(
-                "AdaMus Is Not Ready", systemImage: "music.note.list",
-                description: Text("The song library shows its songs while AdaMus runs."))
+        Group {
+            if let library = program.library {
+                LibraryView(library: library)
+            } else {
+                ContentUnavailableView(
+                    "AdaMus Is Not Ready", systemImage: "music.note.list",
+                    description: Text("The song library shows its songs while AdaMus runs."))
+            }
         }
+        .background(WindowHook.toTheActiveSpace)
+        .background(WindowHook.toTheMainDisplay)
     }
 }
 
@@ -47,7 +52,8 @@ struct LibraryView: View {
         // a toolbar with nothing in it is none, and the window lower without it: as high whether
         // anything is chosen or not
         .toolbar { ToolbarSpacer(.flexible) }
-        .fileImporter(isPresented: $adding, allowedContentTypes: [.audio]) {
+        // a Stems file is an MP4 file; a song of MoisesDB, a folder
+        .fileImporter(isPresented: $adding, allowedContentTypes: [.mpeg4Movie, .folder]) {
             if case .success(let url) = $0 { Task { await library.add(url) } }
         }
         .sheet(item: Binding(get: { library.draft }, set: { if $0 == nil { Task { await library.discard() } } })) {
@@ -98,7 +104,7 @@ struct LibraryView: View {
             ContentUnavailableView {
                 Label("No Songs", systemImage: "music.note.list")
             } description: {
-                Text("A song you add appears here.")
+                Text("A song you add as a Stems file (.stem.mp4) or a MoisesDB folder appears here.")
             } actions: {
                 Button("Add Song") { adding = true }
                     .disabled(!library.canAdd)

@@ -91,7 +91,16 @@ struct SignalTrack: Decodable, Hashable, Sendable {
     let layers: Int
 }
 
-struct AudioTrack: Decodable, Hashable, Sendable {
+/// Sound drawn as its envelope: the lowest sample of each of its buckets, then the highest.
+protocol EnvelopeTrack {
+    var id: String { get }
+    var title: String { get }
+    var startS: Double { get }
+    var rateHz: Double { get }
+    var buckets: Int { get }
+}
+
+struct AudioTrack: Decodable, Hashable, Sendable, EnvelopeTrack {
     let id: String
     let title: String
     let caption: String?
@@ -100,6 +109,23 @@ struct AudioTrack: Decodable, Hashable, Sendable {
     let rateHz: Double
     let buckets: Int
     let level: [CurveStep]  // drawn faded behind the sound, each held until the next
+}
+
+struct Clip: Decodable, Hashable, Sendable {
+    let startS: Double
+    let endS: Double
+}
+
+/// Sound heard in clips, as an editor of video or sound shows them: its envelope only where it
+/// played.
+struct ClipTrack: Decodable, Hashable, Sendable, EnvelopeTrack {
+    let id: String
+    let title: String
+    let caption: String?
+    let startS: Double
+    let rateHz: Double
+    let buckets: Int
+    let clips: [Clip]
 }
 
 struct CurveTrack: Decodable, Hashable, Sendable {
@@ -117,15 +143,17 @@ struct CurveTrack: Decodable, Hashable, Sendable {
 enum Track: Decodable, Identifiable, Hashable, Sendable {
     case signal(SignalTrack)
     case audio(AudioTrack)
+    case clips(ClipTrack)
     case curve(CurveTrack)
 
     private enum Key: String, CodingKey { case kind }
-    private enum Kind: String, Decodable { case signal, audio, curve }
+    private enum Kind: String, Decodable { case signal, audio, clips, curve }
 
     init(from decoder: Decoder) throws {
         switch try decoder.container(keyedBy: Key.self).decode(Kind.self, forKey: .kind) {
         case .signal: self = .signal(try SignalTrack(from: decoder))
         case .audio: self = .audio(try AudioTrack(from: decoder))
+        case .clips: self = .clips(try ClipTrack(from: decoder))
         case .curve: self = .curve(try CurveTrack(from: decoder))
         }
     }
@@ -134,6 +162,7 @@ enum Track: Decodable, Identifiable, Hashable, Sendable {
         switch self {
         case .signal(let track): track.id
         case .audio(let track): track.id
+        case .clips(let track): track.id
         case .curve(let track): track.id
         }
     }
@@ -142,7 +171,17 @@ enum Track: Decodable, Identifiable, Hashable, Sendable {
         switch self {
         case .signal(let track): track.title
         case .audio(let track): track.title
+        case .clips(let track): track.title
         case .curve(let track): track.title
+        }
+    }
+
+    /// The sound of a track drawn as its envelope; nil for any other.
+    var envelope: (any EnvelopeTrack)? {
+        switch self {
+        case .audio(let track): track
+        case .clips(let track): track
+        case .signal, .curve: nil
         }
     }
 
@@ -150,6 +189,7 @@ enum Track: Decodable, Identifiable, Hashable, Sendable {
         switch self {
         case .signal(let track): track.caption
         case .audio(let track): track.caption
+        case .clips(let track): track.caption
         case .curve(let track): track.caption
         }
     }
@@ -265,18 +305,9 @@ struct Dashboard: Decodable, Sendable {
     let summary: [Fact]  // what the session is and how it ended
     let failures: [String]  // what went wrong, each on its own
     let caution: String?  // what bears on how its results are read
-    let highlights: [Highlight]
+    let highlights: [[Highlight]]  // in rows: the signal and its detection, then the music
     let song: Song?  // the source of its music, as it kept it; none if its music never began
     let sections: [FactSection]
-}
-
-/// A stretch of a song, or of the music of a session, that belongs to one state.
-struct SongPart: Decodable, Hashable, Sendable {
-    let startS: Double
-    let endS: Double
-    let mark: String
-    let title: String
-    let colour: Colour
 }
 
 // MARK: - A new session
@@ -336,32 +367,27 @@ struct RunState: Decodable, Equatable, Sendable {
 
 // MARK: - The library of songs
 
-/// What a part of a song can be marked.
-struct MarkChoice: Decodable, Identifiable, Hashable, Sendable {
-    let id: String
+/// A stem of a song: as it is called, and how loud it is along the song, against the song.
+struct Stem: Decodable, Hashable, Sendable {
     let title: String
-    let colour: Colour
+    let loudness: [Double?]  // nil where it is not heard
+    let track: Int  // its place among the stems of the song: where its sound is, and what mutes it
 }
 
-/// A song of the library, or a draft of one, where it is marked.
-struct Song: Decodable, Identifiable, Hashable, Sendable, SoundShape {
+/// A song of the library, or a draft of one, where it is named.
+struct Song: Decodable, Identifiable, Hashable, Sendable {
     let id: String
     let title: String
     let artist: String?
     let lengthS: Double
     let loudness: [Double]  // of equal slices of the song, the loudest 1
-    let parts: [SongPart]  // what is marked, in the order of the song
+    let stems: [Stem]  // in the order they are shown; each says its place among them
     let cover: String?  // the version of its picture, which changes with it; none without one
 }
 
 struct SongPage: Decodable {
     let total: Int
     let songs: [Song]  // by title
-}
-
-struct SongMarks: Decodable, Sendable {
-    let marks: [MarkChoice]
-    let unmarked: String  // what a part no mark covers is called
 }
 
 /// What a draft that goes into the library is called, and by whom (nil, left out, when it is not
@@ -374,11 +400,4 @@ struct DraftKept: Encodable, Sendable {
 
 struct DraftOfFile: Encodable, Sendable {
     let path: String
-}
-
-/// Mark the stretch from ``startS`` to ``endS``; nil, left out, unmarks it.
-struct SongMark: Encodable, Equatable, Sendable {
-    let startS: Double
-    let endS: Double
-    let mark: String?
 }

@@ -138,8 +138,8 @@ class NewSession:
         return name
 
     def _song(self, song_id: str) -> str:
-        """The song ``song_id``, if the library has it: then a session can play it, as only a
-        song marked each state goes into it. AdamusError says it does not."""
+        """The song ``song_id``, if the library has it: then a session can play it. AdamusError
+        says it does not."""
         self._machine.library.song(song_id)
         return song_id
 

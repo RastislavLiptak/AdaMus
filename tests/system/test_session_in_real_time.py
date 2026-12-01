@@ -2,8 +2,9 @@
 
 BrainFlow plays the recording at its sampling rate, the real player plays a song of the
 library, and an output that takes the music in real time stands in for the speakers;
-everything else is the real program. The song is quiet in its part marked rest and loud in
-the part marked focus. The project folder has a space in its name.
+everything else is the real program. The song is the synthetic one in stems, added to the
+library as a Stems file is: at rest its drums are silent, in focus they beat. The project folder
+has a space in its name.
 """
 
 import json
@@ -21,12 +22,12 @@ from adamus.realtime.session import SessionResult, real_devices, run_session
 from adamus.realtime.song_player import SongPlayer
 from adamus.session_format import EVENT_MUSIC_END, REASON_END_OF_STREAM, START, SWITCH, read_jsonl
 from adamus.song_library import Library, song_in
-from tests.support.finished_sessions import synthetic_signals
+from tests.support.finished_sessions import music_lines, synthetic_signals
 from tests.support.project_paths import CONFIG_FILE, require_reference_model
 from tests.support.stand_in_machine import place_focus_model
 from tests.support.stand_in_outputs import OUTPUT, RATE, stand_in_output
 from tests.support.synthetic_dataset import write_recording
-from tests.support.synthetic_songs import add_marked, write_song
+from tests.support.synthetic_songs import TAGGED, TITLE
 
 # A session in real time takes its time: run by the full run only.
 pytestmark = pytest.mark.slow
@@ -62,7 +63,7 @@ def runs(tmp_path_factory, request):
     stand_in_output(patcher)
     write_recording(work / "data" / "simulated" / "short", synthetic_signals(PROTOCOL), PROTOCOL)
     library = Library(c.LIBRARY_DIR)
-    song = add_marked(library, write_song(work / "Beat.wav"))
+    song = library.keep(library.draft(TAGGED).id, TITLE, None).id
 
     def run(name, recording, config):
         result = run_batch_session(config, name, recording, song)
@@ -88,7 +89,8 @@ def test_session_folder_holds_every_file(runs):
     """A session without the user interface: no activity.jsonl."""
     assert {path.name for path in runs["first"]["folder"].iterdir()} == {
         "config.yaml", "focus_model.json", "meta.json", "raw.csv", "filtered.f32", "ticks.jsonl",
-        "events.jsonl", "music.jsonl", "audio.wav", "song", "adamus.log", "metrics.json",
+        "events.jsonl", "audio.wav", "stems.f32", "song", "adamus.log",
+        "metrics.json",
     }  # fmt: skip
 
 
@@ -152,20 +154,22 @@ def test_the_music_is_recorded_for_the_length_of_the_session(runs):
 
 
 def test_the_music_follows_the_control(runs):
-    """The song is loud in its part marked focus: its onsets follow the chance of focus."""
+    """In focus the drums and the vocals play too, and the bass louder: the music is louder, and
+    is so within a beat or two of each switch, the vocals at their next pause."""
     metrics = runs["first"]["metrics"]
-    assert metrics["music_response"]["rho"] > 0.5
-    assert metrics["music_response"]["lag_s"] <= 1.0
-    expected = metrics["response_time_s"]["rise_median_s"] + metrics["music_response"]["lag_s"]
+    response = metrics["music_response_s"]["median"]
+    assert response <= 2.5
+    assert metrics["music_following"]["r"] > 0.5 and metrics["music_following"]["auc"] > 0.7
+    expected = metrics["response_time_s"]["rise_median_s"] + response
     assert metrics["total_response_s"]["rise_s"] == expected
 
 
-def test_the_music_notes_where_it_went_in_its_song(runs):
-    went = read_jsonl(runs["first"]["folder"] / c.FILE_MUSIC)
-    assert (went[0]["kind"], went[0]["mark"], went[0]["from_s"]) == (START, c.REST, None)
-    switches = [line["mark"] for line in went if line["kind"] == SWITCH]
+def test_the_music_logs_where_it_went_in_its_song(runs):
+    went = music_lines(runs["first"]["folder"])
+    assert (went[0]["kind"], went[0]["state"]) == (START, c.REST)
+    switches = [line["state"] for line in went if line["kind"] == SWITCH]
     assert switches[:3] == [c.FOCUS, c.REST, c.FOCUS]  # the blocks, each found by the detector
     times = [line["t"] for line in went]
     assert times == sorted(times)
     song = song_in(runs["first"]["folder"] / c.SONG_DIR)
-    assert [m.mark for m in song.marks] == [c.REST, c.FOCUS]
+    assert song.title == TITLE

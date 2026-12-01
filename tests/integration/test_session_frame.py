@@ -20,9 +20,13 @@ from adamus.detection.signal_processing import Steps
 from adamus.errors import AdamusError
 from adamus.realtime import session_recorder
 from adamus.session_format import (
+    JUMP,
     REASON_END_OF_STREAM,
     REASON_ERROR,
     REASON_USER,
+    START,
+    SWITCH,
+    VOCALS_CHANGE,
     Event,
     Meta,
 )
@@ -80,11 +84,9 @@ class TestSessionFrame:
     def test_the_music_starts_at_rest_into_the_recording_of_the_session_and_stops_once(self, short):
         assert short.music.recording == short.directory / c.FILE_AUDIO
         assert (short.music.started, short.music.stopped) == (1, 1)
-        (began,) = short.events_of("MUSIC_START")
+        assert short.events_of("MUSIC_START")
         first = short.music_lines[0]
-        assert (first["kind"], first["mark"], first["from_s"], first["t"]) == (
-            "start", c.REST, None, began["t"],
-        )  # fmt: skip
+        assert (first["kind"], first["state"]) == ("start", c.REST)
 
     def test_the_music_is_told_the_state_of_every_step_that_was_sent(self, short):
         sent = [tick for tick in short.ticks if tick["t_sent"] is not None]
@@ -92,14 +94,15 @@ class TestSessionFrame:
         assert short.music.states == told and len(told) == STEPS
         assert {c.REST, c.FOCUS} <= set(told)  # the blocks were found
 
-    def test_where_the_music_went_is_recorded_in_its_order(self, short):
-        went = short.music_lines
-        switches = [line for line in went if line["kind"] == "switch"]
+    def test_what_the_music_did_is_in_the_log_in_its_order(self, short):
+        did = short.music_lines
+        switches = [line for line in did if line["kind"] == "switch"]
         assert switches and all(
-            a["mark"] != b["mark"] for a, b in zip(switches, switches[1:], strict=False)
+            a["state"] != b["state"] for a, b in zip(switches, switches[1:], strict=False)
         )
-        assert [line["t"] for line in went] == sorted(line["t"] for line in went)
-        assert all(set(line) == {"t", "n", "kind", "mark", "from_s", "to_s"} for line in went)
+        assert [line["t"] for line in did] == sorted(line["t"] for line in did)
+        kinds = {START, SWITCH, VOCALS_CHANGE, JUMP}
+        assert {line["kind"] for line in did} <= kinds
 
     def test_the_music_starts_only_once_the_stream_has_started(self, short):
         """Opening a headset can take a while; the music must not play meanwhile."""
@@ -118,12 +121,13 @@ class TestSessionFrame:
     def test_folder_holds_every_file_adamus_writes(self, short):
         assert {path.name for path in short.directory.iterdir()} == {
             "config.yaml", "focus_model.json", "meta.json", "raw.csv", "filtered.f32",
-            "ticks.jsonl", "events.jsonl", "music.jsonl", "adamus.log", "song", "audio.wav",
+            "ticks.jsonl", "events.jsonl", "adamus.log", "song", "audio.wav",
+            "stems.f32",
         }  # fmt: skip
         assert short.directory.name.endswith("_S01")
 
     def test_the_music_is_given_the_folder_of_the_session_to_copy_its_song_into(self, tmp_path):
-        """The whole song, its file, analysis, marks and picture: the session can be played
+        """The whole song, its file, analysis and picture: the session can be played
         again whatever the library holds later."""
         song = place_song(tmp_path / "library", pictured=True)
         session = with_music(tmp_path, lambda clock: StandInMusic(clock, song=song), SHORT)
@@ -369,7 +373,7 @@ class TestEndings:
             REASON_ERROR,
             "the output does not answer",
         )
-        assert session.source.stopped and session.music_lines  # where it went is still noted
+        assert session.source.stopped and session.music_lines  # what it did is still noted
         assert session.events_of("ERROR")[0]["where"] == "music"
         assert session.events[-1]["type"] == "SESSION_END"
 
@@ -429,15 +433,15 @@ class TestEndings:
         assert session.music.stopped == 1
         assert session.source.stopped and session.events[-1]["type"] == "SESSION_END"
 
-    def test_music_that_cannot_start_is_an_error_after_the_stream_started(self, tmp_path):
+    def test_music_that_cannot_be_readied_is_an_error_before_the_stream_starts(self, tmp_path):
         failing = "Speakers is not connected, or does not play in stereo"
         session = with_music(
-            tmp_path, lambda clock: StandInMusic(clock, fail_to_start=failing), SHORT
+            tmp_path, lambda clock: StandInMusic(clock, fail_to_prepare=failing), SHORT
         )
         assert session.result.reason == REASON_ERROR
         (error,) = session.events_of("ERROR")
         assert (error["where"], error["message"]) == ("music", failing)
-        assert session.ticks == [] and session.source.stopped  # the stream had started first
+        assert session.ticks == [] and session.events_of("STREAM_START") == []  # never opened
         assert session.music.stopped == 1 and session.events_of("MUSIC_START") == []
 
     def test_recording_without_a_single_sample_ends_as_end_of_stream(self, tmp_path):

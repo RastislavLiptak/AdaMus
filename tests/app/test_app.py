@@ -34,6 +34,10 @@ STOP_S = 30  # the longest the program may take to end once its input closes
 # may use it; tests that run on their own cannot wait for an answer.
 BUILT = Path.home() / "Library" / "Caches" / "AdaMus" / "xcode-tests"
 UNITS, WINDOW = "AdaMusTests", "AdaMusUITests"  # the targets of the tests of the app
+# The app the tests start is called apart from the operator's (src/ui/AdaMus.xcodeproj adds this
+# to its bundle identifier), so that it keeps defaults of its own: it neither reopens its windows
+# where the operator left theirs nor moves theirs where the tests leave its own.
+OWN_DEFAULTS = "ADAMUS_ID_SUFFIX=.tests"
 SHOWN_OUTPUT = 6000  # characters of the end of what xcodebuild printed, when it failed
 
 
@@ -48,7 +52,7 @@ def xcode(action, target, environment=None, results=None):
     return subprocess.run(
         [*awake, "xcodebuild", action, "-project", "src/ui/AdaMus.xcodeproj", "-scheme", "AdaMus",
          "-destination", "platform=macOS,arch=arm64", "-derivedDataPath", str(BUILT),
-         f"-only-testing:{target}", "-quiet", *kept, *limited],
+         f"-only-testing:{target}", "-quiet", OWN_DEFAULTS, *kept, *limited],
         cwd=ROOT, env=environment, capture_output=True, text=True, timeout=XCODE_S, check=False,
     )  # fmt: skip
 

@@ -7,6 +7,7 @@ enum Palette {
     static let tint = 0.3  // of a span of time behind what is drawn over it
     static let earlierLayer = 0.3  // of a layer of a signal behind the last one
     static let level = 0.3  // of how far a sound was steered, behind the sound
+    static let clip = 0.2  // of a clip of a sound, behind its envelope
     static let area = 0.45  // between a line and its reference
     static let strip = 0.6  // of the spans of time along the top of a lane
     static let reference = StrokeStyle(lineWidth: Metrics.referenceLine, dash: Metrics.referenceDash)

@@ -129,6 +129,7 @@ struct TimelineRow: Identifiable, Equatable {
         case .group: Metrics.Row.group
         case .track(.curve(let curve), _): Metrics.Row.curve + (curve.bands.isEmpty ? 0 : Metrics.Row.strip)
         case .track(.signal, _), .track(.audio, _): Metrics.Row.signal
+        case .track(.clips, _): Metrics.Row.clips
         }
     }
 }

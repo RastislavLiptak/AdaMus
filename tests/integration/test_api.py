@@ -28,13 +28,15 @@ from adamus.server.new_session import NAME_HINT, NewSession
 from adamus.server.session_catalogue import SessionCatalogue
 from adamus.server.session_runner import SessionRunner
 from adamus.server.timeline import session_tracks
+from adamus.song_library import AUDIO_FILE, stem_file
+from adamus.stems import STEMS_FILE
 from tests.support.finished_sessions import synthetic_signals
 from tests.support.stand_in_devices import SPEAKERS, TV
 from tests.support.stand_in_machine import StandInMachine
 from tests.support.stand_in_preflight import Checked
 from tests.support.stand_in_songs import PICTURE, SONG, place_song
 from tests.support.synthetic_dataset import write_recording
-from tests.support.synthetic_songs import write_song
+from tests.support.synthetic_songs import SECONDS, TAGGED, multitrack, stems_audio
 
 SHORT = [("REST", 10), ("FOCUS", 10)]
 TOKEN = "secret"
@@ -245,13 +247,13 @@ class TestSessions:
         assert answer.content == b"a picture"
         assert bare.get(f"{path}/sound?token=guess").status_code == 404
         sound = bare.get(f"{path}/sound?token={TOKEN}", headers={"Range": "bytes=0-99"})
-        assert (sound.status_code, sound.headers["content-type"]) == (206, "audio/wav")
-        assert sound.content == (kept / "audio.wav").read_bytes()[:100]  # played from anywhere
+        assert (sound.status_code, sound.headers["content-type"]) == (206, "audio/mp4")
+        assert sound.content == (kept / AUDIO_FILE).read_bytes()[:100]  # played from anywhere
         shutil.rmtree(kept)
         assert api.client.get(path + "/sound").status_code == 404
 
-    @pytest.mark.parametrize("track", ["signal-AF7", "protocol", "nothing"])
-    def test_a_track_that_is_no_audio_has_no_sound(self, api, track):
+    @pytest.mark.parametrize("track", ["signal-AF7", "protocol", "nothing", "stem-drums"])
+    def test_a_track_that_is_not_the_music_has_no_sound(self, api, track):
         sound = api.client.get(f"/api/sessions/{api.session_id}/tracks/{track}/sound")
         assert (sound.status_code, sound.json()["detail"]) == (404, f"no sound of {track}")
 
@@ -483,57 +485,56 @@ def listed(api, song_id):
 
 class TestSongs:
     """The library: songs listed a page at a time, played, described and deleted; a song is
-    marked in a draft, of a file of this computer or of a song of the library."""
+    named in a draft, of a Stems file of this computer or of a song of the library."""
 
     def test_the_library_lists_its_songs_a_page_at_a_time(self, api):
         place_song(api.song.parent, "Another")
         page = api.client.get("/api/songs", params={"offset": 1, "limit": 5}).json()
         assert page["total"] == 2 and [song["id"] for song in page["songs"]] == [SONG]
         (song,) = page["songs"]
-        assert [(p["mark"], p["title"], p["colour"]) for p in song["parts"]] == [
-            (c.REST, "Rest", "indigo"), (c.FOCUS, "Focus", "orange"),
-        ]  # fmt: skip
-        assert song["cover"] is not None and song["length_s"] == 20.0
-        marks = api.client.get("/api/marks").json()
-        assert [(m["id"], m["title"], m["colour"]) for m in marks["marks"]] == [
-            (c.REST, "Rest", "indigo"), (c.FOCUS, "Focus", "orange"),
-        ]  # fmt: skip
-        assert marks["unmarked"] == "Unmarked"
+        assert song["cover"] is not None and song["length_s"] == SECONDS
+        assert set(song) == {"id", "title", "artist", "length_s", "loudness", "stems", "cover"}
+        shown = [(stem["title"], stem["track"]) for stem in song["stems"]]
+        assert shown == [("Drums", 0), ("Bass", 1), ("Vocals", 3), ("Other", 2)]
+        assert all(len(stem["loudness"]) == len(song["loudness"]) for stem in song["stems"])
 
-    def test_a_song_goes_into_the_library_from_a_draft_of_its_file_once_marked(self, api, tmp_path):
-        made = api.client.post("/api/drafts", json={"path": str(write_song(tmp_path / "Beat.wav"))})
+    def test_a_song_goes_into_the_library_from_a_draft_of_its_stems_file(self, api):
+        made = api.client.post("/api/drafts", json={"path": str(TAGGED)})
         assert made.status_code == 200
         draft = made.json()
-        assert (draft["title"], draft["parts"]) == ("Beat", [])
-        assert api.client.get(f"/api/drafts/{draft['id']}/sound").status_code == 200
-        mark = f"/api/drafts/{draft['id']}/marks"
-        marked = api.client.post(mark, json={"start_s": 1.25, "end_s": 5.0, "mark": c.REST})
-        assert [(p["start_s"], p["end_s"]) for p in marked.json()["parts"]] == [(1.25, 5.0)]
+        assert (draft["title"], draft["artist"]) == ("Synthetic Stems", "AdaMus Tests")
+        assert api.client.get(f"/api/drafts/{draft['id']}/cover").status_code == 200
         keep = f"/api/drafts/{draft['id']}/keep"
-        refused = api.client.post(keep, json={"title": "Beat"})
-        assert (refused.status_code, refused.json()["detail"]) == (
-            422, "No beat of the song is marked focus: mark a part so.",
-        )  # fmt: skip
-        api.client.post(mark, json={"start_s": 5.0, "end_s": 20.0, "mark": c.FOCUS})
         kept = api.client.post(keep, json={"title": "Beat", "artist": "Nobody"}).json()
-        assert (kept["id"], kept["artist"], len(kept["parts"])) == ("Beat", "Nobody", 2)
+        assert (kept["id"], kept["artist"], kept["length_s"]) == ("Beat", "Nobody", SECONDS)
         assert listed(api, "Beat") == kept
         assert api.client.post(keep, json={"title": "Beat"}).status_code == 404  # it is gone
 
+    def test_a_song_goes_into_the_library_from_a_multitrack_folder(self, api, tmp_path):
+        made = stems_audio()
+        stems = {name: [made[name]] for name in ("drums", "bass", "other", "vocals")}
+        folder = multitrack(
+            tmp_path / "moises", {**stems, "piano": [made["other"]]}, "Tune", "Band"
+        )
+        draft = api.client.post("/api/drafts", json={"path": str(folder)}).json()
+        assert (draft["title"], draft["artist"]) == ("Tune", "Band")
+        assert [stem["title"] for stem in draft["stems"]] == [
+            "Drums",
+            "Bass",
+            "Piano",
+            "Vocals",
+            "Other",
+        ]
+
     def test_a_song_changes_in_a_draft_of_it(self, api, tmp_path):
         draft = api.client.post(f"/api/songs/{SONG}/draft").json()
-        mark = f"/api/drafts/{draft['id']}/marks"
-        # without a mark, as the app asks it, the stretch is unmarked
-        unmarked = api.client.post(mark, json={"start_s": 0.0, "end_s": 2.0})
-        assert unmarked.json()["parts"][0]["start_s"] == 2.0
         before = listed(api, SONG)
-        assert before["parts"][0]["start_s"] == 0.0
         picture = tmp_path / "front.jpg"
         picture.write_bytes(b"a picture")
         asked = {"title": "Tokyo", "artist": "", "picture": str(picture)}
         kept = api.client.post(f"/api/drafts/{draft['id']}/keep", json=asked)
         assert (kept.json()["title"], kept.json()["artist"]) == ("Tokyo", None)
-        assert listed(api, SONG)["parts"][0]["start_s"] == 2.0
+        assert listed(api, SONG)["title"] == "Tokyo"
         assert listed(api, SONG)["cover"] not in (None, before["cover"])  # read anew by the app
         cover = api.client.get(f"/api/songs/{SONG}/cover")
         assert (cover.headers["content-type"], cover.content) == ("image/jpeg", b"a picture")
@@ -543,19 +544,12 @@ class TestSongs:
         assert api.client.delete(f"/api/drafts/{draft}").status_code == 204
         assert api.client.delete(f"/api/drafts/{draft}").status_code == 404
 
-    def test_what_cannot_be_drafted_marked_or_kept_says_why(self, api, tmp_path):
-        text = tmp_path / "notes.mp3"
+    def test_what_cannot_be_drafted_or_kept_says_why(self, api, tmp_path):
+        text = tmp_path / "notes.stem.mp4"
         text.write_text("no song")
         refused = api.client.post("/api/drafts", json={"path": str(text)})
-        assert (
-            refused.status_code == 422 and "not a song macOS can read" in refused.json()["detail"]
-        )
+        assert refused.status_code == 422 and "is not a song" in refused.json()["detail"]
         draft = api.client.post(f"/api/songs/{SONG}/draft").json()["id"]
-        wrong = api.client.post(f"/api/drafts/{draft}/marks",
-                                json={"start_s": 1.0, "end_s": 5.0, "mark": "calm"})  # fmt: skip
-        assert (wrong.status_code, wrong.json()["detail"]) == (
-            422, "calm: a part is marked rest or focus",
-        )  # fmt: skip
         untitled = api.client.post(f"/api/drafts/{draft}/keep", json={"title": " "})
         assert (untitled.status_code, untitled.json()["detail"]) == (422, "A song has a title.")
 
@@ -565,11 +559,8 @@ class TestSongs:
         assert api.client.get(f"/api/drafts/{path}").status_code == 404
         assert api.client.delete("/api/songs/Jazz").status_code == 404
         assert api.client.post("/api/songs/Jazz/draft").status_code == 404
-        for route in ("marks", "keep"):
-            asked = api.client.post(f"/api/drafts/Jazz/{route}",
-                                    json={"start_s": 1, "end_s": 2, "title": "A"})  # fmt: skip
-            assert asked.status_code == 404
-        # a song of the library is never marked where it is: only in a draft of it
+        assert api.client.post("/api/drafts/Jazz/keep", json={"title": "A"}).status_code == 404
+        # a song of the library is never changed where it is: only in a draft of it
         assert api.client.post(f"/api/drafts/{SONG}/keep", json={"title": "A"}).status_code == 404
 
     def test_a_song_plays_from_any_point_and_shows_its_picture_as_a_player_asks(self, api):
@@ -577,8 +568,16 @@ class TestSongs:
         sound = f"/api/songs/{SONG}/sound"
         assert bare.get(sound).status_code == 404
         part = bare.get(f"{sound}?token={TOKEN}", headers={"Range": "bytes=0-99"})
-        assert part.status_code == 206 and part.headers["content-type"] == "audio/wav"
-        assert part.content == (api.song / "audio.wav").read_bytes()[:100]
+        assert part.status_code == 206 and part.headers["content-type"] == "audio/mp4"
+        assert part.content == (api.song / AUDIO_FILE).read_bytes()[:100]
+        for track, name in enumerate(STEMS_FILE):  # each stem by its place among them
+            stem = bare.get(f"/api/songs/{SONG}/stems/{track}/sound?token={TOKEN}")
+            assert stem.status_code == 200 and stem.headers["content-type"] == "audio/mp4"
+            assert stem.content == stem_file(api.song, name).read_bytes()
+        assert (
+            bare.get(f"/api/songs/{SONG}/stems/{len(STEMS_FILE)}/sound?token={TOKEN}").status_code
+            == 404
+        )
         cover = bare.get(f"/api/songs/{SONG}/cover?token={TOKEN}")
         assert (cover.status_code, cover.headers["content-type"]) == (200, "image/png")
         assert cover.content == PICTURE.read_bytes()

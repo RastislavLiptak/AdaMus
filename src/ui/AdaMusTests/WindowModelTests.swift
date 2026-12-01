@@ -1,9 +1,11 @@
 // What the window does with what the program answers: what it says when the program refuses,
 // how it keeps the list of sessions, waits for a dashboard being worked on, offers the form of
-// a new session and follows its run. The program is a stand-in here (StubProgram), as these are
-// the answers the real one gives only now and then.
+// a new session and follows its run, and to which space the window of the library comes. The
+// program is a stand-in here (StubProgram), as these are the answers the real one gives only now
+// and then.
 import AVFoundation
 import Foundation
+import SwiftUI
 import Testing
 
 private func page(_ total: Int, _ ids: [String]) -> String {
@@ -19,14 +21,12 @@ private func dashboard(pending: String?) -> String {
         """#
 }
 
-private func song(_ id: String, marked: [String] = ["REST", "FOCUS"]) -> String {
-    let parts = marked.enumerated().map { index, mark in
-        #"{"start_s": \#(index * 10), "end_s": \#(index * 10 + 10), "mark": "\#(mark)", "title": "\#(mark.capitalized)", "colour": "teal"}"#
-    }
-    return #"""
-        {"id": "\#(id)", "title": "\#(id.capitalized)", "artist": null, "length_s": 60, "loudness": [0.5, 1],
-         "parts": [\#(parts.joined(separator: ", "))], "cover": "7"}
-        """#
+private func song(_ id: String) -> String {
+    #"""
+    {"id": "\#(id)", "title": "\#(id.capitalized)", "artist": null, "length_s": 60, "loudness": [0.5, 1],
+     "stems": [{"title": "Drums", "loudness": [0.2, 0.4], "track": 0}, {"title": "Vocals", "loudness": [0, 0.3], "track": 1}],
+     "cover": "7"}
+    """#
 }
 
 /// Ten seconds of silence in a file of its own: a sound a player plays on, unheard.
@@ -43,11 +43,6 @@ func silence() throws -> URL {
 private func songPage(_ songs: String...) -> String {
     #"{"total": \#(songs.count), "songs": [\#(songs.joined(separator: ", "))]}"#
 }
-
-private let marks = #"""
-    {"unmarked": "Unmarked",
-     "marks": [{"id": "REST", "title": "Rest", "colour": "teal"}, {"id": "FOCUS", "title": "Focus", "colour": "orange"}]}
-    """#
 
 private func runState(_ run: Int, _ phase: String, session: String? = nil, problem: String? = nil) -> String {
     func text(_ value: String?) -> String { value.map { #""\#($0)""# } ?? "null" }
@@ -184,23 +179,30 @@ struct WorkspaceTests {
 
 @MainActor
 struct LibraryTests {
+    @Test func theWindowOfTheLibraryComesToTheSpaceShownNotTheOneItWasLeftOn() {
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered,
+            defer: true)
+        #expect(!window.collectionBehavior.contains(.moveToActiveSpace))
+        window.contentView = NSHostingView(rootView: Color.clear.background(WindowHook.toTheActiveSpace))
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(window.collectionBehavior.contains(.moveToActiveSpace))
+    }
+
     private func read(_ songs: String...) async -> (StubProgram, LibraryModel) {
         let program = StubProgram()
-        program.answer("GET api/marks", marks)
         for answer in songs.isEmpty ? [songPage()] : songs { program.answer("GET api/songs", answer) }
         let library = LibraryModel(api: program.api)
         await library.load()
         return (program, library)
     }
 
-    @Test func theSongsAreListedWithWhatAPartCanBeMarkedAndAFailedLookSaysWhy() async {
+    @Test func theSongsAreListedAndAFailedLookSaysWhy() async {
         let (program, library) = await read(songPage(song("one"), song("two")))
-        #expect(library.songs.map(\.id) == ["one", "two"] && library.marks.map(\.id) == ["REST", "FOCUS"])
-        #expect(library.unmarked == "Unmarked" && library.listProblem == nil)
+        #expect(library.songs.map(\.id) == ["one", "two"] && library.listProblem == nil)
         program.answerFromNow("GET api/songs", status: 500, #"{"detail": "The library cannot be read."}"#)
         await library.load()
         #expect(library.listProblem == "The library cannot be read." && library.songs.map(\.id) == ["one", "two"])
-        #expect(program.made("GET api/marks").count == 1)  // they do not change
     }
 
     @Test func theSongsAreReadAPageAtATime() async {
@@ -212,31 +214,15 @@ struct LibraryTests {
 
     @Test func aFileIsAnalysedIntoADraftAndOneRefusedSaysWhy() async throws {
         let (program, library) = await read()
-        program.answer("POST api/drafts", song("d1", marked: []))
-        program.answer("POST api/drafts", status: 422, #"{"detail": "notes.txt: not a sound file."}"#)
-        await library.add(URL(filePath: "/music/one.mp3"))
+        program.answer("POST api/drafts", song("d1"))
+        program.answer("POST api/drafts", status: 422, #"{"detail": "notes.mp4 is not a Stems file."}"#)
+        await library.add(URL(filePath: "/music/one.stem.mp4"))
         #expect(library.draft?.id == "d1" && library.draft?.of == nil && library.adding == nil)
         await library.discard()
-        await library.add(URL(filePath: "/music/notes.txt"))
-        #expect(library.draft == nil && library.problem == "notes.txt: not a sound file." && library.adding == nil)
+        await library.add(URL(filePath: "/music/notes.mp4"))
+        #expect(library.draft == nil && library.problem == "notes.mp4 is not a Stems file." && library.adding == nil)
         let sent = try JSONSerialization.jsonObject(with: try #require(program.made("POST api/drafts").first?.body))
-        #expect(sent as? [String: String] == ["path": "/music/one.mp3"])
-    }
-
-    @Test func aStretchMarkedOrUnmarkedIsSentAndTheDraftComesBackAsTheProgramMarkedIt() async throws {
-        let (program, library) = await read()
-        program.answer("POST api/drafts", song("d1", marked: []))
-        program.answer("POST api/drafts/d1/marks", song("d1", marked: ["REST"]))
-        program.answer("POST api/drafts/d1/marks", song("d1", marked: []))
-        await library.add(URL(filePath: "/music/one.mp3"))
-        try await library.mark(1.5...9.0, as: "REST")
-        #expect(library.draft?.song.parts.map(\.mark) == ["REST"])
-        try await library.mark(0...10, as: nil)
-        #expect(library.draft?.song.parts.isEmpty == true)
-        let sent = try program.made("POST api/drafts/d1/marks").map {
-            try JSONSerialization.jsonObject(with: try #require($0.body)) as? NSDictionary
-        }
-        #expect(sent == [["start_s": 1.5, "end_s": 9.0, "mark": "REST"], ["start_s": 0, "end_s": 10]])  // nil left out
+        #expect(sent as? [String: String] == ["path": "/music/one.stem.mp4"])
     }
 
     @Test func aDraftKeptIsASongOfTheLibrarySelectedAsItWasCalled() async throws {
@@ -244,7 +230,7 @@ struct LibraryTests {
         program.answer("POST api/drafts", song("d1"))
         program.answer("POST api/drafts/d1/keep", song("one"))
         program.answerFromNow("GET api/songs", songPage(song("one")))
-        await library.add(URL(filePath: "/music/one.mp3"))
+        await library.add(URL(filePath: "/music/one.stem.mp4"))
         try await library.keep(title: "One", artist: "", picture: URL(filePath: "/pictures/front.png"))
         #expect(library.draft == nil && library.songs.map(\.id) == ["one"] && library.selection == "one")
         let sent = try JSONSerialization.jsonObject(
@@ -294,8 +280,8 @@ struct SoundPlayerTests {
     @Test func oneSoundAtATimePlaysAndIsPutSomewhereAnotherShowsItsStart() {
         let player = SoundPlayer()
         // playing as soon as it is asked to: what it plays is not read before this test ends
-        let one = FileManager.default.temporaryDirectory.appending(path: "one.wav")
-        let other = FileManager.default.temporaryDirectory.appending(path: "other.wav")
+        let one = Sound(url: FileManager.default.temporaryDirectory.appending(path: "one.wav"), stems: [])
+        let other = Sound(url: FileManager.default.temporaryDirectory.appending(path: "other.wav"), stems: [])
         player.seek(to: 5, in: one)
         #expect(!player.plays(one) && player.time(of: one) == 5 && player.time(of: other) == 0)
         player.play(one)
@@ -305,23 +291,18 @@ struct SoundPlayerTests {
         player.stop()
     }
 
-    @Test func aStretchPlayedOverAndOverStopsTheSoundWhereItIsAndLeavesItThere() async throws {
+    @Test func theStemsMutedAreThoseOfOneSoundAndAnotherSoundHasAllItsStemsHeard() {
         let player = SoundPlayer()
-        defer { player.stop() }
-        let sound = try silence()
-        player.seek(to: 5, in: sound)
-        player.play(sound)
-        player.loop(1...1.3, in: sound)
-        #expect(!player.playing && player.time(of: sound) == 5, "stopped where it was")
-        let heard = try #require(player.loopTime(of: sound))
-        #expect(player.loops(sound) && (1...1.3).contains(heard), "heard within the stretch")
-        try await Task.sleep(for: .milliseconds(500))
-        player.loop(0.5...1.3, in: sound)  // dragged on
-        player.endLoop()
-        #expect(!player.playing && player.time(of: sound) == 5, "and still there")
-        #expect(!player.loops(sound) && player.loopTime(of: sound) == nil)
-        player.play(sound)
-        #expect(player.plays(sound) && player.time(of: sound) >= 5, "played on from there")
+        let folder = FileManager.default.temporaryDirectory
+        let stems = (0..<4).map { folder.appending(path: "stem\($0).m4a") }
+        let one = Sound(url: folder.appending(path: "one.m4a"), stems: stems)
+        let other = Sound(url: folder.appending(path: "other.m4a"), stems: stems)
+        player.mute(0, in: one, true)
+        player.mute(3, in: one, true)
+        player.mute(0, in: one, false)
+        #expect(player.muted(in: one) == [3] && player.muted(in: other).isEmpty)
+        player.mute(1, in: other, true)
+        #expect(player.muted(in: other) == [1] && player.muted(in: one).isEmpty)  // one heard whole again
     }
 }
 
@@ -357,7 +338,7 @@ struct SessionModelTests {
         let session = SessionModel(api: StubProgram().api, summary: SessionSummary(id: "a", name: "Session a"))
         defer { session.stop() }
         // playing as soon as it is asked to: what it plays is not read before this test ends
-        let sound = FileManager.default.temporaryDirectory.appending(path: "sound.wav")
+        let sound = Sound(url: FileManager.default.temporaryDirectory.appending(path: "sound.wav"), stems: [])
         session.music.play(sound)
         session.part = .overview
         #expect(session.music.playing, "the same part chosen again leaves it playing")
@@ -406,7 +387,6 @@ struct NewSessionModelTests {
         program.answer("POST api/new-session/refresh", status: refresh.status, refresh.body)
         program.answer("GET api/sources/headset/check", Self.fine)  // the first source, chosen at first
         program.answer("GET api/audio-outputs", Self.outputs)
-        program.answer("GET api/marks", marks)
         program.answer("GET api/songs", songs)
         let model = NewSessionModel(api: program.api, library: LibraryModel(api: program.api))
         await model.open()
@@ -459,7 +439,8 @@ struct NewSessionModelTests {
 
     @Test func whatTheLibraryPlaysStopsAsTheSessionStarts() async throws {
         let (program, model) = await opened()
-        model.library.player.play(try silence())  // a sound that plays on, unheard
+        let silent = try silence()
+        model.library.player.play(Sound(url: silent, stems: [silent]))  // it plays on, unheard
         #expect(model.library.player.playing)
         model.name = "morning"
         program.answer("POST api/run", runState(1, "starting"))
@@ -471,10 +452,14 @@ struct NewSessionModelTests {
         let (program, model) = await opened()
         let (sound, cover) = program.api.song(try #require(model.library.songs.first { $0.id == "second" }))
         let token = URLQueryItem(name: "token", value: program.api.token)
-        let asked = [
-            (sound, "/api/songs/second/sound", [token]),
-            (try #require(cover), "/api/songs/second/cover", [token, URLQueryItem(name: "version", value: "7")]),
-        ]
+        let stems: [(URL, String, [URLQueryItem])] = sound.stems.enumerated().map { track, url in
+            (url, "/api/songs/second/stems/\(track)/sound", [token])  // each by its place among them
+        }
+        let asked: [(URL, String, [URLQueryItem])] =
+            [
+                (sound.url, "/api/songs/second/sound", [token]),
+                (try #require(cover), "/api/songs/second/cover", [token, URLQueryItem(name: "version", value: "7")]),
+            ] + stems
         for (url, path, query) in asked {
             let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
             #expect(parts?.path == path && parts?.queryItems == query)

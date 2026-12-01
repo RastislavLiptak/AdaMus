@@ -99,9 +99,11 @@ struct APIClient: Sendable, Equatable {
         try await decoded("api/new-session/refresh", method: "POST")
     }
 
-    /// Where the song a session kept is played from, and its picture, if it carries one.
-    func song(ofSession session: String, _ song: Song) -> (sound: URL, cover: URL?) {
-        files(of: "api/sessions/\(session)/song", song)
+    /// Where the song a session kept is played from, as it is heard, and its picture, if it
+    /// carries one.
+    func song(ofSession session: String, _ song: Song) -> (sound: Sound, cover: URL?) {
+        let path = "api/sessions/\(session)/song"
+        return (Sound(url: sound(of: path), stems: []), cover(of: path, song))
     }
 
     func check(source: String, recording: String?) async throws -> SourceCheck {
@@ -135,32 +137,27 @@ struct APIClient: Sendable, Equatable {
         }
     }
 
-    func songMarks() async throws -> SongMarks {
-        try await decoded("api/marks")
-    }
-
     func deleteSong(_ song: Song.ID) async throws {
         _ = try await body("api/songs/\(song)", method: "DELETE")
     }
 
-    /// Where a song is played from and its picture, if it carries one.
-    func song(_ song: Song) -> (sound: URL, cover: URL?) {
-        files(of: "api/songs/\(song.id)", song)
+    /// Where a song is played from, as its stems, and its picture, if it carries one.
+    func song(_ song: Song) -> (sound: Sound, cover: URL?) {
+        let path = "api/songs/\(song.id)"
+        let stems = song.stems.sorted { $0.track < $1.track }.map { sound(of: "\(path)/stems/\($0.track)") }
+        return (Sound(url: sound(of: path), stems: stems), cover(of: path, song))
     }
 
     // MARK: Drafts, where a song is changed
 
-    /// A draft of the song file at ``path``, which the program analyses: seconds.
+    /// A draft of the Stems file or the multitrack folder at ``path``, which the program
+    /// analyses: seconds.
     func draft(ofFile path: String) async throws -> Song {
         try await decoded("api/drafts", method: "POST", sending: try Self.encoder.encode(DraftOfFile(path: path)))
     }
 
     func draft(of song: Song.ID) async throws -> Song {
         try await decoded("api/songs/\(song)/draft", method: "POST")
-    }
-
-    func mark(_ draft: Song.ID, _ marked: SongMark) async throws -> Song {
-        try await decoded("api/drafts/\(draft)/marks", method: "POST", sending: try Self.encoder.encode(marked))
     }
 
     /// Put the draft into the library: a new song, or in place of the song it is a draft of.
@@ -172,17 +169,21 @@ struct APIClient: Sendable, Equatable {
         _ = try await body("api/drafts/\(draft)", method: "DELETE")
     }
 
-    func draftFiles(_ draft: Song) -> (sound: URL, cover: URL?) {
-        files(of: "api/drafts/\(draft.id)", draft)
+    /// The picture of a draft, if it carries one.
+    func draftCover(_ draft: Song) -> URL? {
+        cover(of: "api/drafts/\(draft.id)", draft)
     }
 
     // MARK: -
 
     /// With the token in their address, as a player and an image ask without a header; the
     /// picture with its version too, so that one changed is read anew, not kept as it was.
-    private func files(of path: String, _ song: Song) -> (sound: URL, cover: URL?) {
-        let cover = song.cover.map { url("\(path)/cover", query: ["token": token, "version": $0]) }
-        return (url("\(path)/sound", query: ["token": token]), cover)
+    private func sound(of path: String) -> URL {
+        url("\(path)/sound", query: ["token": token])
+    }
+
+    private func cover(of path: String, _ song: Song) -> URL? {
+        song.cover.map { url("\(path)/cover", query: ["token": token, "version": $0]) }
     }
 
     private func page(from offset: Int) -> [String: String] {

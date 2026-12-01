@@ -112,7 +112,7 @@ class StandInMachine(Machine):
         else:
             self.sources.append(WatchedRecording(config.board, recording, clock))
         played = self.library.folder(song)  # a song the test did not place fails, as it should
-        self.musics.append(StandInMusic(clock, fail_to_start=self.music_failure, song=played))
+        self.musics.append(StandInMusic(clock, fail_to_prepare=self.music_failure, song=played))
         self.musics[-1].output = output
         return Devices(self.sources[-1], self.musics[-1], stop, clock)
 

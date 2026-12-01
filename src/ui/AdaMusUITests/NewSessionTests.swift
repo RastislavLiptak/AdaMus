@@ -43,27 +43,20 @@ final class NewSessionTests: WindowTests {
         XCTAssertTrue(started.waitForExistence(timeout: patience), "its overview")
         XCTAssertTrue(app.staticTexts["Stand-in Song"].waitForExistence(timeout: patience), "has the song it played")
         XCTAssertTrue(app.staticTexts["Unknown Artist"].exists, "by whom")
-        XCTAssertTrue(app.staticTexts["Focus"].exists, "and its parts")
         XCTAssertFalse(app.staticTexts["Song Length"].exists, "what it kept of its song is in its details")
-        // the time left, under its track
-        let clock = "−[0-9]+:[0-9]{2}"
-        let left = app.staticTexts.matching(
-            NSPredicate(format: "label MATCHES %@ OR value MATCHES %@", clock, clock)
-        ).firstMatch
-        let shown = { (left.label.isEmpty ? left.value as? String : left.label) ?? "" }  // as text() reads
-        let length = seconds(shown())
+        let length = secondsLeft(in: app)
         app.buttons["Play Song"].click()  // on its cover
         XCTAssertTrue(app.buttons["Pause Song"].waitForExistence(timeout: patience), "the song it kept plays")
         sleep(1)  // while it plays
         app.buttons["Pause Song"].click()
         XCTAssertTrue(app.buttons["Play Song"].exists, "and is paused at once, not once it has played to its end")
-        let paused = shown()
-        XCTAssertLessThan(seconds(paused), length, "it played a while")
+        let paused = secondsLeft(in: app)
+        XCTAssertLessThan(paused, length, "it played a while")
         sleep(1)
-        XCTAssertEqual(shown(), paused, "and stays where it was paused")
+        XCTAssertEqual(secondsLeft(in: app), paused, "and stays where it was paused")
         app.descendants(matching: .any)["Song Track"].coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
             .click()
-        XCTAssertEqual(seconds(shown()), length / 4, accuracy: 1, "a click on its track puts it there, paused")
+        XCTAssertEqual(secondsLeft(in: app), length / 4, accuracy: 1, "a click on its track puts it there, paused")
         app.buttons["Play Song"].click()
         XCTAssertTrue(app.buttons["Pause Song"].waitForExistence(timeout: patience))
         app.radioButtons["Timeline"].click()
@@ -91,12 +84,6 @@ final class NewSessionTests: WindowTests {
             sheet.waitForNonExistence(timeout: patience), "the sheet closes once the session is stored")
         XCTAssertTrue(sidebarRow(name).waitForExistence(timeout: patience))
         delete(name)
-    }
-
-    /// The seconds of a time left, as “−1:05” says it.
-    private func seconds(_ left: String) -> Double {
-        let parts = left.dropFirst().split(separator: ":").compactMap { Double($0) }
-        return parts.reduce(0) { $0 * 60 + $1 }
     }
 
     /// Delete a session from the sidebar, as the operator does: the Delete key, then confirmed.

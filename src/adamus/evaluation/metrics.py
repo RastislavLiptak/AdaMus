@@ -8,26 +8,26 @@ import json
 from pathlib import Path
 from typing import Any
 
-import librosa
 import numpy as np
 import soundfile
-from scipy.stats import mannwhitneyu, spearmanr
+from scipy.stats import mannwhitneyu, pearsonr
 
 from adamus import constants as c
 from adamus.errors import AdamusError
 from adamus.evaluation.session_reader import NOT_COMPLETE, SessionFolder, load_session_folder
-from adamus.session_format import EVENT_MUSIC_END
+from adamus.session_format import EVENT_MUSIC_END, EVENT_MUSIC_START, METER, METER_HZ, MUSIC_STARTS
+from adamus.song_analysis import levels
+from adamus.stems import gain_of
 
 Result = dict[str, Any]  # a part of metrics.json
-ONSET_HOP = 512  # audio samples between two values of the onset envelope
-ONSET_FFT = 2048  # audio samples of one spectrum of the onset envelope (librosa's default)
-AUDIO_BLOCK = 1 << 20  # audio frames read, or spectra computed, at a time: a session has
-# no upper length, and the whole file at once would need gigabytes
-MUSIC_MAX_LAG_S = 10.0  # the music is looked for up to this long after the control
-MIN_CORRELATION_POINTS = 3
-# A lag is tried only while this share of the steps still has its audio: over
-# the few steps a long lag leaves of a short session, a correlation is high by chance.
-MIN_SHARE_OF_STEPS = 0.8
+AUDIO_BLOCK = 1 << 20  # audio frames read at a time: a session has no upper length, and the
+# whole file at once as two channels of floats would need gigabytes
+# a stem's gain this near the one a state wants is the one it wants (they are stored as float32)
+GAIN_TOLERANCE = 1e-3
+# The loudness of the music is compared with the control over this long, so that what is
+# compared is how the two rise and fall, not each step: a step of the detector is half a second,
+# and its state may flip within a second or two.
+MACRO_S = 5.0
 PERCENTILE_KEY = f"p{c.PERCENTILE}"  # how the high percentile is called in metrics.json
 
 
@@ -78,9 +78,14 @@ def state_separation(session: SessionFolder) -> tuple[float | None, float | None
     focus, rest = f[c.FOCUS], f[c.REST]
     if not focus or not rest:
         return None, None
-    test: Any = mannwhitneyu(focus, rest)  # the types scipy gives its results are incomplete
-    u = test.statistic
-    return float(u / (len(focus) * len(rest))), float(np.mean(focus) - np.mean(rest))
+    return auc_of(focus, rest), float(np.mean(focus) - np.mean(rest))
+
+
+def auc_of(higher: Any, lower: Any) -> float:
+    """The chance a value of ``higher`` is above one of ``lower``, ties counting half: U / (n1 *
+    n2) of the Mann-Whitney test (0.5 = chance, 1 = complete separation)."""
+    test: Any = mannwhitneyu(higher, lower)  # the types scipy gives its results are incomplete
+    return float(test.statistic / (len(higher) * len(lower)))
 
 
 def response_times(session: SessionFolder) -> dict[str, Any]:
@@ -121,75 +126,84 @@ def dropouts(session: SessionFolder) -> dict[str, Any] | None:
     return None if ended is None else {"count": ended.get("dropouts")}
 
 
-def best_lag(
-    f: np.ndarray, at: np.ndarray, envelope: np.ndarray, frame_s: float, hop_s: float
-) -> Result | None:
-    """The lag at which the envelope follows f best, and their Spearman correlation there.
-
-    ``at`` are the times of the steps, in seconds from the first value of the
-    envelope, whose values are ``frame_s`` apart. The envelope is averaged over
-    the step that follows each time, shifted by a lag of 0, 1, 2, ... steps up
-    to MUSIC_MAX_LAG_S. Of two lags that are equally good, the shorter counts.
-    """
-    total = np.concatenate(([0.0], np.cumsum(envelope)))  # total[i] = sum of envelope[:i]
-    enough = max(MIN_CORRELATION_POINTS, MIN_SHARE_OF_STEPS * len(f))
-    best = None
-    for lag_steps in range(round(MUSIC_MAX_LAG_S / hop_s) + 1):
-        lag = lag_steps * hop_s
-        first = np.ceil((at + lag) / frame_s).astype(int)
-        last = np.ceil((at + lag + hop_s) / frame_s).astype(int)
-        inside = (last <= len(envelope)) & (last > first)
-        if inside.sum() < enough:
-            continue
-        strength = (total[last[inside]] - total[first[inside]]) / (last - first)[inside]
-        if np.ptp(f[inside]) == 0 or np.ptp(strength) == 0:
-            continue
-        correlation: Any = spearmanr(f[inside], strength)  # as for the test above
-        rho = float(correlation.statistic)
-        if best is None or rho > best["rho"]:
-            best = {"rho": rho, "lag_s": lag}
-    return best
-
-
-def music_response(session: SessionFolder, mono: np.ndarray, rate: int) -> Result | None:
-    """How the music follows the control: the onset strength of the audio against f.
-
-    A step counts from the moment the music was told its state; a step that kept the
-    f of the one before told nothing and counts from the end of its processing.
-    """
+def told_changes(session: SessionFolder) -> list[tuple[float, str]]:
+    """Each time the state the music was told changed: seconds from the start of the music, and
+    the state, the music starting at MUSIC_STARTS."""
     began = session.music_began
-    ticks = [tick for tick in session.ticks if tick["f"] is not None]
-    if began is None or len(mono) == 0:
+    if began is None:
+        return []
+    changes: list[tuple[float, str]] = []
+    playing = MUSIC_STARTS
+    for tick in session.ticks:
+        sent, told = tick["t_sent"], tick["told"]
+        if sent is not None and told is not None and told != playing:
+            changes.append((sent - began, told))
+            playing = told
+    return changes
+
+
+def music_response_times(session: SessionFolder) -> list[float]:
+    """Seconds from each change of the state the music was told until every stem plays as that
+    state wants it (stems.gain_of, at rest as the music said when it started), as the stems'
+    meter has it. A change told back before the music followed it is left out, and so is one the
+    music still played as it was told, the change before it told back before it was followed;
+    all of them where the music did not say what it plays at rest."""
+    began, meter = session.event(EVENT_MUSIC_START), session.stem_meter()
+    rest = None if began is None else began.get("rest")
+    if rest is None or meter is None:  # recorded before the session said what played at rest
+        return []
+    names, rows = meter
+    gains = rows[:, :, METER.index("gain")]  # at the end of each row
+    changes = told_changes(session)
+    untils = [at for at, _ in changes[1:]] + [len(rows) / METER_HZ] if changes else []
+    times = []
+    for (at, state), until in zip(changes, untils, strict=True):
+        wanted = np.array([gain_of(name, state, rest) for name in names])
+        playing = np.all(np.abs(gains - wanted) < GAIN_TOLERANCE, axis=1)
+        first = int(np.ceil(at * METER_HZ))  # the first row that ends after the change
+        if first == 0 or first > len(rows) or playing[first - 1]:
+            continue
+        last = int(np.ceil(until * METER_HZ))
+        reached = np.flatnonzero(playing[first:last])
+        if reached.size:
+            times.append((first + reached[0] + 1) / METER_HZ - at)
+    return times
+
+
+def state_at(changes: list[tuple[float, str]], times: np.ndarray) -> np.ndarray:
+    """Whether the music was told focus at each of ``times``: 1 if it was, 0 if rest."""
+    at = np.array([seconds for seconds, _ in changes])
+    told = [MUSIC_STARTS, *(state for _, state in changes)]  # before each change, and after all
+    focus = np.array([state == c.FOCUS for state in told], dtype=float)
+    return focus[np.searchsorted(at, times, side="right")]
+
+
+def music_following(
+    session: SessionFolder, mono: np.ndarray, rate: int, response_s: float | None
+) -> Result | None:
+    """How the loudness of the music followed the state it was told, ``response_s`` after it:
+    its correlation with the control over MACRO_S ("r": 1 when it rises and falls with it), and
+    the chance a step of focus is louder than one of rest ("auc": 0.5 when it is no louder). None
+    without the music's response, or when the control or the music never changed."""
+    changes = told_changes(session)
+    if response_s is None or not changes:
         return None
-    f = np.array([tick["f"] for tick in ticks])
-    at = np.array([tick["t_sent"] or tick["t_proc_end"] for tick in ticks]) - began
-    envelope = librosa.onset.onset_strength(
-        S=librosa.power_to_db(mel_spectrogram(mono, rate)), sr=rate, hop_length=ONSET_HOP
-    )
-    return best_lag(f, at, envelope, ONSET_HOP / rate, c.HOP_S)
-
-
-def mel_spectrogram(mono: np.ndarray, rate: int) -> np.ndarray:
-    """librosa's mel spectrogram that the onset envelope is computed from, a block of spectra at a
-    time: the complex spectra of a long session at once would take gigabytes.
-
-    Spectrum i covers samples [i * hop - n_fft / 2, i * hop + n_fft / 2), zeros outside
-    the audio, as librosa centres them.
-    """
-    half = ONSET_FFT // 2
-    count = 1 + len(mono) // ONSET_HOP
-    blocks = []
-    for first in range(0, count, AUDIO_BLOCK // ONSET_HOP):
-        last = min(first + AUDIO_BLOCK // ONSET_HOP, count)  # spectra [first, last)
-        start, end = first * ONSET_HOP - half, (last - 1) * ONSET_HOP + half
-        inside = mono[max(start, 0) : min(end, len(mono))]
-        segment = np.pad(inside, (max(-start, 0), max(end - len(mono), 0)))
-        blocks.append(
-            librosa.feature.melspectrogram(
-                y=segment, sr=rate, n_fft=ONSET_FFT, hop_length=ONSET_HOP, center=False
-            )
-        )
-    return np.concatenate(blocks, axis=-1)
+    loud = levels(mono.astype(np.float64), round(c.HOP_S * rate))  # of each step, in dB
+    times = np.arange(len(loud)) * c.HOP_S - response_s  # when the music of each step was told
+    control = state_at(changes, times)
+    kept = times >= 0
+    control, loud = control[kept], loud[kept]
+    focus, rest = loud[control == 1], loud[control == 0]
+    if not len(focus) or not len(rest):
+        return None
+    auc = auc_of(focus, rest)
+    steps = round(MACRO_S / c.HOP_S)
+    window = np.full(steps, 1 / steps)
+    shape = np.convolve(control, window, "valid"), np.convolve(loud, window, "valid")
+    if len(shape[0]) < 2 or np.ptp(shape[0]) == 0 or np.ptp(shape[1]) == 0:
+        return {"r": None, "auc": auc}
+    correlation: Any = pearsonr(*shape)  # as for the test above
+    return {"r": float(correlation.statistic), "auc": auc}
 
 
 def mono_of(pcm: np.ndarray) -> np.ndarray:
@@ -210,16 +224,17 @@ def read_audio(path: Path) -> tuple[np.ndarray, int]:
         return mono, audio.samplerate
 
 
-def audio_metrics(session: SessionFolder) -> dict[str, Any]:
-    """The metrics of the music: how often it dropped out, and how it followed the control;
-    the second null when there is no audio.wav that can be read."""
+def audio_metrics(session: SessionFolder, response_s: float | None) -> dict[str, Any]:
+    """The metrics of the music as it was heard: how often it dropped out, and how it followed
+    the control ``response_s`` after it; the second null when there is no audio.wav that can be
+    read."""
     try:
         mono, rate = read_audio(session.directory / c.FILE_AUDIO)
     except soundfile.SoundFileError:  # also when the file is not there
-        return {"audio_dropouts": dropouts(session), "music_response": None}
+        return {"audio_dropouts": dropouts(session), "music_following": None}
     return {
         "audio_dropouts": dropouts(session),
-        "music_response": music_response(session, mono, rate),
+        "music_following": music_following(session, mono, rate, response_s),
     }
 
 
@@ -256,8 +271,8 @@ def compute_metrics(directory: Path) -> Result:
         raise AdamusError(f"{directory} {NOT_COMPLETE}: {problem}") from problem
     auc, f_difference = state_separation(session)
     response = response_times(session)
-    audio = audio_metrics(session)
-    lag = audio["music_response"]["lag_s"] if audio["music_response"] else None
+    music = summary_of(music_response_times(session))
+    response_s = music["median"] if music else None
     rise, fall = response["rise_median_s"], response["fall_median_s"]
     return {
         "session": session.directory.name,
@@ -272,11 +287,13 @@ def compute_metrics(directory: Path) -> Result:
         "response_time_s": response,
         "control_latency_s": summary_of(session.control_latencies()),
         "step_interval_s": step_regularity(session),
-        **audio,
-        # From a change of state to an audible change: response time plus the music lag.
-        "total_response_s": None if lag is None else {
-            "rise_s": None if rise is None else rise + lag,
-            "fall_s": None if fall is None else fall + lag,
+        "music_response_s": music,
+        **audio_metrics(session, response_s),
+        # From a change of state to an audible change: the detector's response time, then the
+        # music's.
+        "total_response_s": None if response_s is None else {
+            "rise_s": None if rise is None else rise + response_s,
+            "fall_s": None if fall is None else fall + response_s,
         },
         "record_completeness": completeness_result,
     }  # fmt: skip

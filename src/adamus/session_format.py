@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, TypedDict
 
-from adamus.constants import LINE_END
+from adamus.constants import LINE_END, REST
 from adamus.errors import AdamusError
 
 FOLDER_TIME = "%Y%m%d-%H%M%S"  # the local time the session started
@@ -71,6 +71,7 @@ class EventFields(TypedDict, total=False):
     label: str  # BLOCK_START
     marker: int  # BLOCK_START
     dropouts: int  # MUSIC_END: blocks the output played before they were ready
+    rest: dict[str, float]  # MUSIC_START: how loud the stems its song plays at rest play there
     where: str  # ERROR
     message: str  # ERROR
 
@@ -83,20 +84,16 @@ class Event(EventFields):
     type: str
 
 
-START, CONTINUE, SWITCH = "start", "continue", "switch"  # why the music went where it did
-
-
-class MusicDecision(TypedDict):
-    """One line of music.jsonl: at ``t`` the music went from the song at ``from_s`` (none at the
-    start) to the song at ``to_s``, following ``mark``; ``kind`` says why: it started, a part ran
-    out, or the state switched."""
-
-    t: float
-    n: int  # samples received so far
-    kind: str
-    mark: str
-    from_s: float | None
-    to_s: float
+# What the music did, as adamus.log says: it started, its instruments switched state, its vocals
+# followed, or its song jumped to another beat (realtime.jukebox).
+START, SWITCH, VOCALS_CHANGE, JUMP = "start", "switch", "vocals", "jump"
+MUSIC_STARTS = REST  # the state the music follows until it is told another
+MUSIC_LOG = "music %s %s at %s of the song"  # what it did, the state it followed, where in it
+SECONDS_PER_MINUTE = 60
+# The levels of each stem as it played, in stems.f32: METER_HZ rows a second from the start of
+# the music, each of these for every stem of the song in its order, as float32.
+METER_HZ = 100
+METER = ("low", "high", "gain")  # its lowest and highest sample, and its gain at the end
 
 
 class SessionFacts(TypedDict):
@@ -166,6 +163,12 @@ def log_time(t: float) -> str:
     """The time a line of a log begins with: the local time to the millisecond, with its
     offset from UTC, so that it is read back as the very moment (ISO 8601)."""
     return datetime.fromtimestamp(t).astimezone().isoformat(timespec=LOG_TIME_PRECISION)
+
+
+def song_place(seconds: float) -> str:
+    """A place in a song, as 1:05.32."""
+    minutes, rest = divmod(round(seconds, 2), SECONDS_PER_MINUTE)  # as shown: never :60.00
+    return f"{int(minutes)}:{rest:05.2f}"
 
 
 def read_log_line(line: str) -> tuple[float, str] | None:

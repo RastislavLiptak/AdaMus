@@ -3,8 +3,8 @@
 The loop is driven by the number of samples received, not by the clock. Step k
 ends where signal_processing.Steps puts it (one hop after step k - 1), so a
 recording that is played back gives the same steps with the same results every time.
-The music follows the detector: a song of the library, its parts marked focus played while
-the chance of focus is at the threshold or over it, its parts marked rest otherwise.
+The music follows the detector: a song of the library in stems, played whole while the chance
+of focus is at the threshold or over it, with only its bed otherwise (song_analysis.rest_of).
 """
 
 import logging
@@ -27,7 +27,7 @@ from adamus.realtime.clock import Clock, TimeSource
 from adamus.realtime.eeg_source import HeadsetSource, RecordingSource
 from adamus.realtime.recent_samples import RecentSamples
 from adamus.realtime.session_recorder import SessionRecorder
-from adamus.realtime.song_sequencer import Decision
+from adamus.realtime.song_mixer import Decision
 from adamus.session_format import (
     EVENT_BLOCK_START,
     EVENT_ERROR,
@@ -36,6 +36,7 @@ from adamus.session_format import (
     EVENT_SESSION_END,
     EVENT_SESSION_START,
     EVENT_STREAM_START,
+    MUSIC_LOG,
     REASON_END_OF_STREAM,
     REASON_ERROR,
     REASON_USER,
@@ -47,6 +48,7 @@ from adamus.session_format import (
     EventFields,
     SessionFacts,
     Tick,
+    song_place,
 )
 
 log = logging.getLogger(__name__)
@@ -91,15 +93,22 @@ class Music(Protocol):
     @property
     def output(self) -> str: ...
 
-    # Copies the song into the new folder ``song``, and plays the copy: at rest at first; the
-    # time of day it began.
-    def start(self, recording: Path, song: Path) -> float: ...
+    # Copies the song into the new folder ``song`` and readies the copy to be played on its
+    # output, which takes a while for a long song.
+    def prepare(self, song: Path) -> None: ...
 
-    def want(self, mark: str) -> None: ...
+    # Plays the song readied, at rest at first, recorded into ``recording`` and its stems
+    # measured into ``stems``; the time of day it began.
+    def start(self, recording: Path, stems: Path) -> float: ...
 
-    def decisions(self) -> list[Decision]: ...  # where the music went since the last call
+    def want(self, state: str) -> None: ...
+
+    def decisions(self) -> list[Decision]: ...  # what the music did since the last call
 
     def problem(self) -> str | None: ...  # why the music is not heard, if it is not
+
+    @property
+    def rest(self) -> dict[str, float]: ...  # how loud the stems that play at rest play there
 
     @property
     def dropouts(self) -> int: ...  # blocks the output played before they were ready
@@ -220,25 +229,30 @@ class Session:
         return REASON_ERROR if self._failed else reason
 
     def _start(self) -> None:
-        """Write what the session runs on, start the stream, then the music: it starts once
-        everything else is ready, as opening a headset can take a while. It starts at rest, and
-        the song it plays is kept as it was then."""
+        """Write what the session runs on, ready the music, start the stream, then the music: it
+        starts once everything else is ready, as opening a headset can take a while, and so does
+        readying a long song, which is done before the stream runs. It starts at rest, and the
+        song it plays is kept as it was then."""
         devices, recorder, source = self._devices, self._recorder, self._devices.source
         recorder.write_config(self._config.raw)
         recorder.write_model(self._models.raw)
         recorder.write_meta(self._meta())
+        self._stage = STAGE_MUSIC
+        devices.music.prepare(recorder.song)
         self._stage = STAGE_SOURCE
         source.start(recorder.raw_csv)
         self._streaming = True
         self._event(EVENT_STREAM_START, board_id=source.board_id, fs=self._fs)
         self._stage = STAGE_MUSIC
-        self._music_began = devices.music.start(recorder.audio_wav, recorder.song)
-        self._recorder.event(EVENT_MUSIC_START, self._music_began, self._received)
+        self._music_began = devices.music.start(recorder.audio_wav, recorder.stems)
+        self._recorder.event(
+            EVENT_MUSIC_START, self._music_began, self._received, rest=devices.music.rest
+        )
         self._record_music()
         self._stage = STAGE_LOOP
 
     def _stop_music(self) -> None:
-        """End the music and its recording, and note where it went last and how often it
+        """End the music and its recording, and note what it did last and how often it
         dropped out; whatever of it began."""
         try:
             self._devices.music.stop()
@@ -248,15 +262,13 @@ class Session:
             self._event(EVENT_MUSIC_END, dropouts=self._devices.music.dropouts)
 
     def _record_music(self) -> None:
-        """Where the music went since the last look, into music.jsonl."""
+        """What the music did since the last look, into adamus.log: it is looked at every
+        poll_s, so each line comes within that of when the music did it, a moment before it is
+        heard (as the output plays what it is given a little later)."""
         if self._music_began is None:
             return
         for decision in self._devices.music.decisions():
-            self._recorder.music_decision({
-                "t": self._music_began + decision.out_s, "n": self._received,
-                "kind": decision.kind, "mark": decision.mark, "from_s": decision.from_s,
-                "to_s": decision.to_s,
-            })  # fmt: skip
+            log.info(MUSIC_LOG, decision.kind, decision.state.lower(), song_place(decision.song_s))
 
     def _stop_stream(self) -> None:
         if self._streaming:

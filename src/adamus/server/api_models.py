@@ -107,18 +107,36 @@ class CurveStep(BaseModel):
     colour: Colour | None  # of the step's span, behind the line; None: not tinted
 
 
-class AudioTrack(TrackBase):
-    """Sound, its samples from -1 to 1; its envelope comes separately: the lowest sample of
-    every bucket, then the highest of every bucket. The sound itself is played from the
-    track's own address. ``level`` is drawn behind it, faded, as an area up to the value of
-    each step, held until the next: how far the sound was steered."""
+class EnvelopeTrack(TrackBase):
+    """Sound, its samples from -1 to 1, drawn as its envelope, which comes separately: the
+    lowest sample of every bucket, then the highest of every bucket."""
 
-    kind: Literal["audio"] = "audio"
     start_s: float
     duration_s: float
     rate_hz: float  # buckets per second
     buckets: int
+
+
+class AudioTrack(EnvelopeTrack):
+    """A sound that is played from the track's own address. ``level`` is drawn behind it,
+    faded, as an area up to the value of each step, held until the next: how far the sound was
+    steered."""
+
+    kind: Literal["audio"] = "audio"
     level: list[CurveStep] = []  # from 0 to 1; empty: none
+
+
+class Clip(BaseModel):
+    start_s: float
+    end_s: float
+
+
+class ClipTrack(EnvelopeTrack):
+    """A sound heard in clips, as an editor of video or sound shows them: each where it played,
+    with its envelope in it, and nothing between them."""
+
+    kind: Literal["clips"] = "clips"
+    clips: list[Clip]
 
 
 class CurveTrack(TrackBase):
@@ -137,7 +155,7 @@ class CurveTrack(TrackBase):
 
 
 Track = Annotated[
-    SignalTrack | AudioTrack | CurveTrack,
+    SignalTrack | AudioTrack | ClipTrack | CurveTrack,
     Field(discriminator="kind"),
 ]
 
@@ -213,27 +231,26 @@ class Highlight(BaseModel):
     colour: Colour  # of the kind of result, as the timeline draws it
 
 
-class SongPart(BaseModel):
-    """A stretch of a song, or of the music of a session, that belongs to one state: in its
-    colour, as the timeline draws the state, and called as the state is."""
+class Stem(BaseModel):
+    """A stem of a song: as it is called, how loud it is along the song, against the song, and
+    its place among the stems of the song, from 0: where its sound is (/stems/{track}/sound),
+    and what mutes it."""
 
-    start_s: float
-    end_s: float
-    mark: str  # the id of the mark: rest or focus
     title: str
-    colour: Colour
+    loudness: list[float | None]  # None where it is not heard: nothing is drawn there
+    track: int
 
 
 class Song(BaseModel):
-    """A song of the library, or a draft of one, as it is shown and marked: how loud it is along
-    it, its marks."""
+    """A song of the library, or a draft of one, as it is shown: how loud it and each of its
+    stems are along it."""
 
     id: str
     title: str
     artist: str | None
     length_s: float
     loudness: list[float]  # of equal slices of the song, the loudest 1
-    parts: list[SongPart]  # what is marked, in the order of the song
+    stems: list[Stem]  # in the order they are shown
     cover: str | None  # the version of its picture, which changes with it; none without one
 
 
@@ -248,7 +265,7 @@ class Dashboard(BaseModel):
     summary: list[Fact]  # what the session is and how it ended
     failures: list[str]  # what went wrong, each on its own
     caution: str | None
-    highlights: list[Highlight]
+    highlights: list[list[Highlight]]  # in rows: the signal and its detection, then the music
     song: Song | None  # the source of its music, as it kept it; none if its music never began
     sections: list[Section]
 
@@ -311,22 +328,9 @@ class RunState(BaseModel):
 # --- The library of songs ------------------------------------------------------------
 
 
-class MarkChoice(BaseModel):
-    """What a part of a song can be marked: its id, as it is called and its colour."""
-
-    id: str
-    title: str
-    colour: Colour
-
-
 class SongPage(BaseModel):
     total: int  # songs in all
     songs: list[Song]  # by title
-
-
-class SongMarks(BaseModel):
-    marks: list[MarkChoice]  # what a part can be marked, in this order
-    unmarked: str  # what a part no mark covers is called
 
 
 class DraftKept(BaseModel):
@@ -338,12 +342,4 @@ class DraftKept(BaseModel):
 
 
 class DraftOfFile(BaseModel):
-    path: str  # of the song file on this computer, which the draft copies
-
-
-class SongMark(BaseModel):
-    """Mark the stretch from ``start_s`` to ``end_s`` as ``mark``; None unmarks it."""
-
-    start_s: float
-    end_s: float
-    mark: str | None = None
+    path: str  # of the Stems file or the multitrack folder on this computer, stored in the draft

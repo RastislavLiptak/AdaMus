@@ -9,8 +9,9 @@ import soundfile
 from adamus import constants as c
 from adamus.datasets import read_recording
 from adamus.evaluation.session_reader import load_session_folder
-from adamus.server.api_models import CurveTrack
+from adamus.server.api_models import Clip, CurveTrack
 from adamus.server.timeline import (
+    clips_of,
     envelope,
     nice_scale,
     on_the_samples,
@@ -18,9 +19,9 @@ from adamus.server.timeline import (
     session_log,
     session_tracks,
     severity_of,
-    song_time,
 )
-from adamus.session_format import EVENT_MUSIC_START, log_time, read_jsonl
+from adamus.session_format import EVENT_MUSIC_START, METER, METER_HZ, log_time, read_jsonl
+from adamus.stems import STEMS_FILE
 from tests.support.finished_sessions import CONTEXT, FS, H, N
 
 ELECTRODES = list(c.DETECTOR_ELECTRODES)
@@ -46,18 +47,18 @@ def console(tracks, title):
 
 
 def test_the_tracks_in_their_order_in_their_groups(tracks, played):
-    """The music on top, how it was steered faded behind it; under it how focus was found,
-    under the blocks it was asked for in; then every electrode the source recorded, in the
-    order of its rows."""
+    """The music on top, how it was steered faded behind it; under it each of its stems, in a
+    group of their own; then how focus was found, under the blocks it was asked for in; then
+    every electrode the source recorded, in the order of its rows."""
     electrodes = list(load_session_folder(played.directory).meta["electrode_rows"])
     groups = [(group.title, [t.id for t in group.tracks]) for group in tracks.timeline.groups]
     assert groups == [
-        ("Music", ["music"]), ("Focus", ["detection"]),
-        ("EEG", [f"signal-{name}" for name in electrodes]),
+        ("Music", ["music"]), ("Stems", ["stem-drums", "stem-bass", "stem-vocals", "stem-other"]),
+        ("Focus", ["detection"]), ("EEG", [f"signal-{name}" for name in electrodes]),
     ]  # fmt: skip
     tints = [group.colour for group in tracks.timeline.groups]
-    assert tints == ["pink", "purple", "teal"]  # the music, the detection, the signal
-    titles = [(t.title, t.caption) for t in every_track(tracks)][:2]
+    assert tints == ["pink", "pink", "purple", "teal"]  # the music, its stems, the detection, ...
+    titles = [(t.title, t.caption) for t in every_track(tracks) if t.id in ("music", "detection")]
     assert titles == [
         ("Music", "faded: the state it followed"),
         ("Detection", "chance of focus under the protocol"),
@@ -65,6 +66,56 @@ def test_the_tracks_in_their_order_in_their_groups(tracks, played):
     assert [(e.colour, e.title) for e in tracks.timeline.legend] == [
         ("orange", "Focus"), ("indigo", "Rest"),
     ]  # fmt: skip  # no step was rejected: no colour for it
+
+
+def test_each_stem_is_its_envelope_in_clips_where_it_played(tracks, played):
+    music, drums = by_id(tracks)["music"], by_id(tracks)["stem-drums"]
+    assert (drums.title, drums.start_s, drums.rate_hz) == ("Drums", music.start_s, METER_HZ)
+    assert drums.duration_s == pytest.approx(music.duration_s, abs=1 / METER_HZ)
+    assert len(tracks.samples["stem-drums"]) == 2 * drums.buckets
+    meter = load_session_folder(played.directory).stem_meter()
+    assert meter is not None
+    meter = meter[1]
+    gains = meter[:, STEMS_FILE.index("drums"), METER.index("gain")]
+    shown = np.zeros(len(gains), dtype=bool)
+    for clip in drums.clips:
+        shown[round((clip.start_s - music.start_s) * METER_HZ) : round(
+            (clip.end_s - music.start_s) * METER_HZ)] = True  # fmt: skip
+    assert np.array_equal(shown, gains > 0) and not shown[0]  # silent at rest, then in
+    (other,) = by_id(tracks)["stem-other"].clips  # heard throughout
+    assert (other.start_s, other.end_s) == (music.start_s, music.start_s + drums.duration_s)
+
+
+def test_a_clip_is_each_run_of_rows_a_stem_played_in():
+    assert clips_of(np.array([False, True, True, False, True]), 2.0) == [
+        Clip(start_s=2.01, end_s=2.03), Clip(start_s=2.04, end_s=2.05),
+    ]  # fmt: skip
+    assert clips_of(np.zeros(3, dtype=bool), 0.0) == []
+
+
+def test_a_stem_not_heard_for_a_while_has_no_clip_there_but_a_moment_does_not_cut_it(copied):
+    meter = load_session_folder(copied).stem_meter()
+    assert meter is not None
+    meter = meter[1]
+    bass = STEMS_FILE.index("bass")
+    sound = [METER.index("low"), METER.index("high")]
+    meter[3 * METER_HZ : 5 * METER_HZ, bass, sound] = 0.0  # silent two seconds: not heard
+    meter[7 * METER_HZ : 15 * METER_HZ // 2, bass, sound] = 0.0  # half a second: between notes
+    loudest = np.abs(meter[:, :, sound]).max()
+    meter[9 * METER_HZ : 11 * METER_HZ, bass, sound] = 0.005 * loudest  # 46 dB under: not heard
+    meter[11 * METER_HZ : 13 * METER_HZ, bass, sound] = 0.02 * loudest  # 34 dB under: heard
+    meter.astype(np.float32).tofile(copied / c.FILE_STEMS)
+    tracks = session_tracks(copied)
+    start = by_id(tracks)["music"].start_s
+    clips = [
+        (clip.start_s - start, clip.end_s - start) for clip in by_id(tracks)["stem-bass"].clips
+    ]
+    assert clips == [(0.0, 3.0), (5.0, 9.0), (11.0, len(meter) / METER_HZ)]
+
+
+def test_a_session_without_the_meter_of_its_stems_has_no_stems_group(copied):
+    (copied / c.FILE_STEMS).unlink()
+    assert "Stems" not in [group.title for group in session_tracks(copied).timeline.groups]
 
 
 def test_an_electrode_is_its_raw_signal_less_its_median_then_its_filtered_signal(tracks, played):
@@ -423,7 +474,7 @@ def test_every_event_lies_at_the_samples_received_when_it_happened_as_a_console_
         assert line.time_s == event["n"] / FS
         assert line.text.startswith(event["type"])
     texts = [line.text for line in lines]
-    assert "MUSIC_START" in texts and "MUSIC_END dropouts=0" in texts
+    assert "MUSIC_START rest=bass:0.89,other:0.89" in texts and "MUSIC_END dropouts=0" in texts
     block = next(line.text for line in lines if line.text.startswith("BLOCK_START"))
     assert block == "BLOCK_START index=0 label=REST marker=1"  # what it holds, field by field
     assert {line.severity for line in lines} == {"info"}
@@ -444,28 +495,11 @@ def test_the_timeline_of_a_session_whose_music_began_before_its_stream_begins_wi
     assert tracks.timeline.start_s == music.start_s
 
 
-def test_where_the_music_went_in_its_song_lies_when_it_went_there(tracks, played):
-    lines = console(tracks, "Music")
-    went = read_jsonl(played.directory / c.FILE_MUSIC)
-    assert len(lines) == len(went) and went[0]["kind"] == "start"
-    assert lines[0].text == "start rest: 0:00.0"
-    switch = next(index for index, line in enumerate(went) if line["kind"] == "switch")
-    assert lines[switch].text.startswith(f"switch {went[switch]['mark'].lower()}: ")
-    assert " → " in lines[switch].text
-    times = [line.time_s for line in lines]
-    assert times == sorted(times) and times[0] == by_id(tracks)["music"].start_s
-    assert {line.severity for line in lines} == {"info"}
-
-
-def test_a_place_in_the_song_is_written_in_minutes_and_seconds():
-    assert [song_time(seconds) for seconds in (0, 5.25, 65.3, 600)] == [
-        "0:00.0", "0:05.2", "1:05.3", "10:00.0",
-    ]  # fmt: skip
-
-
-def test_a_session_whose_music_never_began_shows_nowhere_it_went(copied):
-    (copied / c.FILE_MUSIC).unlink()
-    assert console(session_tracks(copied), "Music") == []
+def test_what_the_music_did_in_its_song_is_in_the_log(tracks):
+    assert [console.title for console in tracks.timeline.consoles] == ["Log", "Events"]
+    said = [line.text for line in console(tracks, "Log") if " music " in line.text]
+    assert said[0] == "INFO adamus.realtime.session: music start rest at 0:00.00 of the song"
+    assert any(" music switch focus at " in text for text in said)
 
 
 def test_an_error_of_the_session_is_an_error_line_that_says_what_went_wrong(copied):

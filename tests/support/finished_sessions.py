@@ -1,5 +1,6 @@
 """Running a whole session over prepared data, with stand-ins for all devices."""
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,13 @@ from adamus.config import parse_config, read_yaml
 from adamus.detection.signal_processing import Steps
 from adamus.realtime.eeg_source import RecordingSource
 from adamus.realtime.session import Devices, Session
-from adamus.session_format import EVENT_ERROR, read_jsonl
+from adamus.session_format import (
+    EVENT_ERROR,
+    MUSIC_LOG,
+    SECONDS_PER_MINUTE,
+    read_jsonl,
+    read_log_line,
+)
 from tests.support import synthetic_dataset
 from tests.support.project_paths import CONFIG_FILE
 from tests.support.stand_in_devices import (
@@ -22,7 +29,24 @@ from tests.support.stand_in_devices import (
 from tests.support.synthetic_dataset import board_matrix
 
 FS = c.DETECTOR_FS  # of Muse 2, the headset of the configuration
+# a line of adamus.log of what the music did, as the session writes it
+MUSIC_LINE = re.compile(re.escape(MUSIC_LOG).replace("%s", r"(\S+)") + "$")
 N, H, CONTEXT = Steps.at(FS).window, Steps.at(FS).hop, Steps.at(FS).context
+
+
+def music_lines(folder: Path) -> list[dict[str, Any]]:
+    """What the music of the session in ``folder`` did, as its adamus.log says: when (time of
+    day), what, the state it followed and where in its song."""
+    found = []
+    for line in (folder / c.FILE_LOG).read_text(encoding="utf-8").splitlines():
+        read = read_log_line(line)
+        said = None if read is None else MUSIC_LINE.search(read[1])
+        if read is not None and said is not None:
+            kind, state, place = said.groups()
+            minutes, seconds = place.split(":")
+            song_s = SECONDS_PER_MINUTE * int(minutes) + float(seconds)
+            found.append({"t": read[0], "kind": kind, "state": state.upper(), "song_s": song_s})
+    return found
 
 
 def config_with(protocol=None, **sections):
@@ -71,8 +95,7 @@ class FinishedSession:
             self.source.close()  # as run_session does; it holds the raw file open
         self.ticks = read_jsonl(self.directory / c.FILE_TICKS)
         self.events = read_jsonl(self.directory / c.FILE_EVENTS)
-        music = self.directory / c.FILE_MUSIC
-        self.music_lines = read_jsonl(music) if music.is_file() else []
+        self.music_lines = music_lines(self.directory)
 
     def _enough_steps(self):
         if self._stop_after_steps is None:

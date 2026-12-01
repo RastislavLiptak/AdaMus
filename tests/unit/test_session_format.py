@@ -22,6 +22,7 @@ from adamus.session_format import (
     name_of,
     read_jsonl,
     read_log_line,
+    song_place,
 )
 from tests.support.handmade_session_folders import event, tick, write_session_folder
 
@@ -97,3 +98,17 @@ def test_a_last_line_cut_short_is_left_out_and_a_whole_one_kept(tmp_path):
         read_jsonl(path)
     said = "Expecting value: line 1 column 1 (char 0)"  # as json says it of the broken line
     assert str(damaged.value) == f"{c.FILE_TICKS} is damaged ({said})"
+
+
+@pytest.mark.parametrize(
+    ("seconds", "shown"),
+    [
+        (0, "0:00.00"),
+        (5.25, "0:05.25"),
+        (65.3, "1:05.30"),
+        (59.999, "1:00.00"),
+        (119.996, "2:00.00"),
+    ],
+)
+def test_a_place_in_a_song_is_its_minutes_and_its_seconds_to_a_hundredth(seconds, shown):
+    assert song_place(seconds) == shown

@@ -44,7 +44,7 @@ def rows_of(found):
 
 
 def audio_of(tracks):
-    (audio,) = [t for g in tracks.timeline.groups for t in g.tracks if t.kind == "audio"]
+    (audio,) = [t for g in tracks.timeline.groups for t in g.tracks if t.id == "music"]
     return audio
 
 
@@ -80,7 +80,7 @@ def test_a_time_is_shown_as_the_app_shows_it(seconds, shown):
 def test_the_parts_of_the_data_in_their_order(data, written):
     assert list(data) == [
         "session", "part", "summary", "protocol", "detector", "music", "eeg", "log", "events",
-        "music_decisions", "configuration", "files",
+        "configuration", "files",
     ]  # fmt: skip
     assert written.endswith("}\n")
 
@@ -259,13 +259,29 @@ def test_the_music_and_its_loudness_over_the_part(data, tracks):
     first = math.floor((START_S - audio.start_s) * audio.rate_hz)
     last = math.ceil((END_S - audio.start_s) * audio.rate_hz)
     level = np.maximum(np.abs(low[first:last]), np.abs(high[first:last]))
-    music = {key: value for key, value in data["music"].items() if key != "told"}
+    music = {key: value for key, value in data["music"].items()
+             if key not in ("told", "stems", "stems_played")}  # fmt: skip
     assert music == {
         "recorded": True, "start_s": round(audio.start_s, 3) + 0.0,
         "end_s": round(audio.start_s + audio.duration_s, 3),
         "peak_dbfs": round(20 * math.log10(level.max()), 2),
         "median_peak_dbfs": round(20 * math.log10(np.median(level)), 2),
     }  # fmt: skip
+
+
+def test_how_loud_each_stem_played_over_the_part_and_when(data, tracks):
+    every = [t for g in tracks.timeline.groups for t in g.tracks]
+    stems = {t.title: t for t in every if t.id.startswith("stem-")}
+    loud = rows_of(data["music"]["stems"])
+    assert [row["stem"] for row in loud] == list(stems) == ["Drums", "Bass", "Vocals", "Other"]
+    drums = stems["Drums"]
+    assert loud[0] == {"stem": "Drums", **loudness(drums, tracks.samples[drums.id], START_S, END_S)}
+    played = rows_of(data["music"]["stems_played"])
+    clips = [clip for clip in drums.clips if clip.start_s < END_S and clip.end_s > START_S]
+    assert clips and [row for row in played if row["stem"] == "Drums"] == [
+        {"stem": "Drums", "from_s": round(max(clip.start_s, START_S), 3),
+         "to_s": round(min(clip.end_s, END_S), 3)} for clip in clips
+    ]  # fmt: skip
 
 
 def test_the_loudness_is_of_the_buckets_of_the_part_wherever_the_music_begins():
@@ -342,18 +358,6 @@ def test_the_events_of_the_part_as_they_were_stored(data, played):
     }
 
 
-def test_where_the_music_went_in_the_part_as_it_was_stored(data, played, tracks):
-    went = read_jsonl(played.directory / c.FILE_MUSIC)
-    inside = [line for line in went if START_S <= line["n"] / FS <= END_S]
-    assert any(line["kind"] == "switch" for line in inside), "a switch in the part"
-    assert data["music_decisions"] == [
-        {"time_s": round(line["n"] / FS, 3), **line} for line in inside
-    ]
-    first, last = went[0], went[-1]
-    ends = cut(played.directory, tracks, first["n"] / FS, last["n"] / FS)["music_decisions"]
-    assert ends[0]["n"] == first["n"] and ends[-1]["n"] == last["n"]  # both ends belong to it
-
-
 def test_the_configuration_it_ran_with_whole_in_its_order(copied, tracks):
     settings = yaml.safe_load((copied / c.FILE_CONFIG).read_text())
     settings["board"]["name"] = "Čelenka Muse"
@@ -366,8 +370,9 @@ def test_the_configuration_it_ran_with_whole_in_its_order(copied, tracks):
 
 def test_the_files_of_the_session_there(copied, tracks):
     (copied / c.FILE_METRICS).unlink()
-    names = [c.FILE_TICKS, c.FILE_FILTERED, c.FILE_RAW, c.FILE_EVENTS, c.FILE_MUSIC,
-             c.FILE_LOG, c.FILE_AUDIO, c.SONG_DIR, c.FILE_META, c.FILE_CONFIG]  # fmt: skip
+    names = [c.FILE_TICKS, c.FILE_FILTERED, c.FILE_RAW, c.FILE_EVENTS,
+             c.FILE_LOG, c.FILE_AUDIO, c.FILE_STEMS, c.SONG_DIR, c.FILE_META,
+             c.FILE_CONFIG]  # fmt: skip
     assert cut(copied, tracks)["files"] == {name: str((copied / name).resolve()) for name in names}
 
 

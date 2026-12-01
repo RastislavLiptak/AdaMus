@@ -250,6 +250,23 @@ struct TimelineModelTests {
         #expect(model.playhead == 20)
     }
 
+    @Test func aStemInClipsIsDrawnFromItsEnvelopeLowerThanTheMusicWhichIsWhatPlays() async throws {
+        let stem = ClipTrack(
+            id: "stem", title: "Stem", caption: nil, startS: 1, rateHz: 1, buckets: 2,
+            clips: [Clip(startS: 1, endS: 2)])
+        let music = AudioTrack(
+            id: "sound", title: "Sound", caption: nil, startS: 3, durationS: 2, rateHz: 1, buckets: 2, level: [])
+        let model = model(tracks: [.clips(stem), .audio(music)])
+        #expect(model.soundURL == URL(string: "http://sound.stub/sound") && model.playhead == 3)
+        let samples: [String: [Float]] = ["stem": [-1, -2, 1, 2], "sound": [-1, -1, 1, 1]]
+        try await model.load { samples[$0] ?? [] }
+        let envelope = try #require(model.pyramids["stem"]?.first)
+        #expect(envelope.samples.low == [-1, -2] && envelope.samples.high == [1, 2] && envelope.start == 1)
+        let rows = TimelineRow.rows(
+            of: [TrackGroup(title: "Stems", colour: .pink, tracks: [.clips(stem), .audio(music)])], folded: [])
+        #expect(rows.map(\.height) == [Metrics.Row.group, Metrics.Row.clips, Metrics.Row.signal])
+    }
+
     @Test func thePlayheadStaysWithinTheSessionAndIsBroughtIntoView() {
         let model = model()
         model.scrollX = 20
@@ -298,7 +315,8 @@ struct PlaybackTests {
     /// 10 points a second. Its sound is never there: the player finds so only once the test waits.
     private func playable() -> TimelineModel {
         let audio = AudioTrack(
-            id: "sound", title: "Sound", caption: nil, startS: 0, durationS: 200, rateHz: 1, buckets: 200, level: [])
+            id: "sound", title: "Sound", caption: nil, startS: 0, durationS: 200, rateHz: 1, buckets: 200,
+            level: [])
         let timeline = Timeline(
             startS: 0, endS: 200, groups: [TrackGroup(title: "Music", colour: .pink, tracks: [.audio(audio)])],
             legend: [], consoles: [])
@@ -383,6 +401,18 @@ struct LaneDrawingTests {
         #expect(!area.contains(CGPoint(x: 5, y: 20)) && !area.contains(CGPoint(x: 5, y: 60)))  // beyond either
         #expect(!area.contains(CGPoint(x: 15, y: 40)))  // no value: no area
         #expect(area.contains(CGPoint(x: 25, y: 60)))  // under the reference too
+    }
+
+    @Test func aSoundInClipsIsDrawnOnlyWhereItPlayedAndInView() {
+        let drawing = LaneDrawing(
+            scale: TimeScale(leading: 0, pointsPerSecond: 10), from: 0, to: 4, pyramids: TrackPyramids())
+        let lane = CGRect(x: 0, y: 100, width: 40, height: 60)
+        let clips = [Clip(startS: 0.5, endS: 1.5), Clip(startS: 2.5, endS: 3.5), Clip(startS: 6, endS: 7)]
+        let regions = drawing.regions(of: clips, in: lane)
+        #expect(regions.contains(CGPoint(x: 10, y: 130)) && regions.contains(CGPoint(x: 30, y: 130)))  // in each
+        #expect(!regions.contains(CGPoint(x: 20, y: 130)))  // between them: nothing
+        #expect(!regions.contains(CGPoint(x: 10, y: 100.5)))  // a little within its lane
+        #expect(regions.boundingRect.maxX <= 35)  // the clip out of view is not drawn
     }
 
     @Test func howFarTheSoundWasSteeredRisesFromTheBottomOfItsLaneAsHighAsEachValue() {

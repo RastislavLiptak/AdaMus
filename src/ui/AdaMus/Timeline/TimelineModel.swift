@@ -110,10 +110,10 @@ final class TimelineModel {
     func load(_ read: (String) async throws -> [Float]) async throws {
         var fetched: [String: [Float]] = [:]
         for track in timeline.groups.flatMap(\.tracks) {
-            switch track {
-            case .signal(let signal): fetched[signal.id] = try await read(signal.id)
-            case .audio(let audio): fetched[audio.id] = try await read(audio.id)
-            default: break
+            if case .signal(let signal) = track {
+                fetched[signal.id] = try await read(signal.id)
+            } else if let sound = track.envelope {
+                fetched[sound.id] = try await read(sound.id)
             }
         }
         let tracks = timeline.groups.flatMap(\.tracks)
@@ -300,24 +300,22 @@ final class TimelineModel {
         var built: [String: [Pyramid]] = [:]
         for track in tracks {
             try Task.checkCancellation()
-            switch track {
-            case .signal(let signal):
+            if case .signal(let signal) = track {
                 guard let values = samples[signal.id], values.count == signal.samples * signal.layers, signal.rateHz > 0
                 else { throw UnfitSamples(track: signal.title) }
                 built[signal.id] = (0..<signal.layers).map { layer in
                     let slice = values[(layer * signal.samples)..<((layer + 1) * signal.samples)]
                     return Pyramid(samples: Array(slice), rate: signal.rateHz, start: 0)
                 }
-            case .audio(let audio):
-                guard let values = samples[audio.id], values.count == 2 * audio.buckets, audio.rateHz > 0
-                else { throw UnfitSamples(track: audio.title) }
-                built[audio.id] = [
+            } else if let sound = track.envelope {
+                let buckets = sound.buckets
+                guard let values = samples[sound.id], values.count == 2 * buckets, sound.rateHz > 0
+                else { throw UnfitSamples(track: sound.title) }
+                built[sound.id] = [
                     Pyramid(
-                        low: Array(values[0..<audio.buckets]), high: Array(values[audio.buckets...]),
-                        rate: audio.rateHz, start: audio.startS)
+                        low: Array(values[0..<buckets]), high: Array(values[buckets...]), rate: sound.rateHz,
+                        start: sound.startS)
                 ]
-            case .curve:
-                continue
             }
         }
         return built

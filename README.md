@@ -1,9 +1,9 @@
 # AdaMus
 
 AdaMus plays a song of your own that follows your EEG, measured in real time by a Muse headset:
-the parts of it you marked rest while you rest, those you marked focus while you focus, joined
-on the beat. Each session is stored with everything it recorded, and the app shows its results
-and plays it back on a timeline.
+its calm, steady instruments while you rest, the whole song while you focus, on and on without an end. Each
+session is stored with everything it recorded, and the app shows its results and plays it back
+on a timeline.
 
 ## Datasets
 
@@ -36,7 +36,7 @@ The sessions are stored in `sessions/`; what the program trains itself is in `mo
 | Computer | A Mac with macOS 26 or later. |
 | Python | 3.12 |
 | Tools | Xcode 26 or later, to build the app. |
-| Internet | On the first start only, to download what the program sets up. |
+| Internet | To download what the program sets up, the first time it needs it. |
 | Headset | A Muse 2, or none: then a recording of a dataset is played. |
 
 ## Running

@@ -57,8 +57,8 @@ SETUP_LOG = "setup.log"  # in the folder of what was trained: its output
 
 # --- The library of songs a session can play ---------------------------------------
 LIBRARY_DIR = Path("library")
-# A song is a folder: its marks and what it is called in this file, its picture in this one,
-# then the suffix of the picture's kind.
+# A song is a folder: what it is called in this file, its picture in this one, then the suffix
+# of the picture's kind.
 FILE_SONG, FILE_COVER = "song.json", "cover"
 
 # --- Session folder -----------------------------------------------------------
@@ -70,8 +70,8 @@ FILE_FILTERED = "filtered.f32"
 FILTERED_DTYPE = "<f4"  # little-endian float32
 FILE_TICKS = "ticks.jsonl"
 FILE_EVENTS = "events.jsonl"
-FILE_MUSIC = "music.jsonl"  # where the music went, and why: each jump of the song
 FILE_AUDIO = "audio.wav"  # the music as it was played
+FILE_STEMS = "stems.f32"  # how each stem of the music played (session_format.METER)
 FILE_LOG = "adamus.log"
 FILE_METRICS = "metrics.json"
 FILE_ACTIVITY = "activity.jsonl"  # what the program did around this session

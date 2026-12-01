@@ -1,9 +1,9 @@
 // The songs of the library, as its window works with them: read from the program a page at a
 // time, the one selected, deleted after a question; and the draft where a song is changed, in
-// the editor: of a file added (which the program analyses, seconds a song), which goes into the
-// library once it is marked, or of a song of the library, which it then takes the place of. The
-// form of a new session chooses its song here too: while it asks, the window chooses the song
-// selected for it. One song plays at a time, wherever it is shown.
+// the editor: of a Stems file or a multitrack folder added (which the program analyses, seconds
+// a song), which goes into the library once it is named, or of a song of the library, which it
+// then takes the place of. The form of a new session chooses its song here too: while it asks,
+// the window chooses the song selected for it. One song plays at a time, wherever it is shown.
 import Foundation
 import Observation
 
@@ -13,10 +13,6 @@ final class LibraryModel {
     private(set) var songs: [Song] = []
     /// Why the songs could not be read, if they could not.
     private(set) var listProblem: String?
-    /// The states a stretch can be marked, as the program names and colours them.
-    private(set) var marks: [MarkChoice] = []
-    /// What a part no mark covers is called.
-    private(set) var unmarked = ""
     /// The name of the file being analysed, until its draft is ready.
     private(set) var adding: String?
     /// The song being changed in the editor.
@@ -53,10 +49,6 @@ final class LibraryModel {
     /// The songs again; the one selected stays selected while it is there.
     func load() async {
         do {
-            if marks.isEmpty {
-                let known = try await api.songMarks()
-                (marks, unmarked) = (known.marks, known.unmarked)
-            }
             songs = try await api.songs()
             listProblem = nil
             if selected == nil { selection = nil }
@@ -65,10 +57,10 @@ final class LibraryModel {
         }
     }
 
-    /// Change the song in the file at ``url``, which goes into the library once it is marked; what
-    /// the program refused, an alert says why.
+    /// Change the song in the Stems file or the multitrack folder at ``url``, which goes into the
+    /// library once it is named; what the program refused, an alert says why.
     func add(_ url: URL) async {
-        adding = url.deletingPathExtension().lastPathComponent
+        adding = url.lastPathComponent
         defer { adding = nil }
         do {
             draft = Draft(song: try await api.draft(ofFile: url.path(percentEncoded: false)), of: nil)
@@ -84,13 +76,6 @@ final class LibraryModel {
         } catch {
             problem = error.localizedDescription
         }
-    }
-
-    /// Mark the stretch ``range`` of the draft as ``mark``; nil unmarks it.
-    func mark(_ range: ClosedRange<Double>, as mark: String?) async throws {
-        guard let id = draft?.id else { return }
-        let marked = try await api.mark(id, SongMark(startS: range.lowerBound, endS: range.upperBound, mark: mark))
-        if draft?.id == id { draft?.song = marked }
     }
 
     /// Put the draft into the library, called ``title``, by ``artist`` (not known while empty),

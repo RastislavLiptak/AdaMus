@@ -34,7 +34,7 @@ from adamus.session_format import (
     REASON_USER,
     read_json,
 )
-from adamus.song_library import MARKS, song_in
+from adamus.song_library import song_in
 
 ENDED_BY = {
     REASON_USER: "Stopped by the operator",
@@ -239,41 +239,35 @@ def signal_section(
 
 
 def music_source_sections(session: SessionFolder) -> list[Section]:
-    """The song the music was made of, as the library had it then: what it is called, and how
-    much of it was marked each state; none of a session whose music never started."""
-    folder = session.directory / c.SONG_DIR
-    if not (folder / c.FILE_SONG).is_file():
+    """The song the music was made of, as the library had it then: what it is called and how
+    long it is; none of a session whose music never started."""
+    if session.song is None:
         return []
-    song = song_in(folder)
-    marked = {state: sum(m.end_s - m.start_s for m in song.marks if m.mark == state)
-              for state in MARKS}  # fmt: skip
+    song = song_in(session.song)
     items: list[Item] = [
         fact("Title", song.title),
         fact("Artist", song.artist),
         fact("Length", song.duration_s, "duration"),
-        fact("Marked Rest", marked[c.REST], "duration"),
-        fact("Marked Focus", marked[c.FOCUS], "duration"),
     ]
     return [Section(title="Music Source", items=items)]
 
 
 def music_section(session: SessionFolder, metrics: dict[str, Any]) -> Section:
-    """Where the music played, how quickly it was told, how it followed, and how often it went
-    elsewhere in its song: not where it began, nor where it went on."""
+    """Where the music played, how quickly it was told, and how it followed."""
     latency, interval = part(metrics, "control_latency_s"), part(metrics, "step_interval_s")
-    response, total = part(metrics, "music_response"), part(metrics, "total_response_s")
+    response, total = part(metrics, "music_response_s"), part(metrics, "total_response_s")
+    following = part(metrics, "music_following")
     dropouts = part(metrics, "audio_dropouts")
-    jumps = sum(1 for d in session.music_decisions if d["from_s"] not in (None, d["to_s"]))
     items: list[Item] = [
         fact("Audio Output", session.meta.get("audio_output")),
         *spread_facts("Control Latency", latency, ("median", PERCENTILE_KEY, "max")),
         *spread_facts("Interval Between Steps", interval, ("median", PERCENTILE_KEY)),
-        fact("Music Following Focus (Spearman)", response.get("rho"), "decimal"),
-        fact("Music Lag", response.get("lag_s"), "duration"),
-        fact("Time to Audible Focus On", total.get("rise_s"), "duration"),
-        fact("Time to Audible Focus Off", total.get("fall_s"), "duration"),
+        *spread_facts("Music Response", response, ("median", PERCENTILE_KEY, "max")),
+        fact("Music Follows Control (Correlation)", following.get("r"), "decimal"),
+        fact("Music Tells States Apart (AUC)", following.get("auc"), "decimal"),
+        fact("Time to Music in Focus", total.get("rise_s"), "duration"),
+        fact("Time to Music at Rest", total.get("fall_s"), "duration"),
         fact("Audio Dropouts", dropouts.get("count"), "count"),
-        fact("Jumps in the Song", jumps, "count"),
     ]
     return Section(title="Music", items=items)
 

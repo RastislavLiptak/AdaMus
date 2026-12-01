@@ -6,7 +6,7 @@ without a header, a query parameter), so that a program that was not given the t
 user, or a web page in a browser) cannot delete sessions or start one.
 
 The songs of the library are shown, played and deleted through it too, and changed in drafts,
-which go into the library once marked; a session keeps a copy of its song, which its overview
+which go into the library once named; a session keeps a copy of its song, which its overview
 shows and plays as it was then.
 """
 
@@ -37,8 +37,6 @@ from adamus.server.api_models import (
     SessionRequest,
     SessionSummary,
     Song,
-    SongMark,
-    SongMarks,
     SongPage,
     SourceCheck,
     Timeline,
@@ -49,10 +47,10 @@ from adamus.server.excerpt import excerpt_of
 from adamus.server.new_session import NAME_HINT, NewSession
 from adamus.server.session_catalogue import SessionCatalogue
 from adamus.server.session_runner import SessionRunner
-from adamus.server.songs import marks_view, page_of, song_view
-from adamus.server.timeline import SessionTracks, session_tracks
+from adamus.server.songs import page_of, song_view
+from adamus.server.timeline import MUSIC, SessionTracks, session_tracks
 from adamus.session_format import is_session_name
-from adamus.song_library import Library, audio_in, cover_in
+from adamus.song_library import AUDIO_FILE, Library, cover_in, stem_files
 
 TOKEN_HEADER = "X-AdaMus-Token"
 ACCEPTED, NO_CONTENT = 202, 204  # HTTP status codes of success
@@ -62,14 +60,9 @@ BINARY = "application/octet-stream"
 SOUND = "/sound"  # the end of the address of a sound: of a track, of a song
 COVER = "/cover"  # the end of the address of the picture of a song
 AUDIO = "audio/wav"  # what a session records
-# What the player of the app is told a song file is, by its suffix; not guessed, as Python
-# would call an .m4a file a bare stream (audio/mp4a-latm).
-MEDIA_TYPES = {
-    ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".mp4": "audio/mp4", ".aac": "audio/aac",
-    ".m4b": "audio/mp4", ".flac": "audio/flac", ".wav": "audio/wav", ".aif": "audio/aiff",
-    ".aiff": "audio/aiff", ".aifc": "audio/aiff", ".au": "audio/basic", ".caf": "audio/x-caf",
-    ".jpg": "image/jpeg", ".png": "image/png",
-}  # fmt: skip
+# What the app is told a file of a song is, by its suffix: its sounds are Apple Lossless in MP4,
+# and its cover a picture.
+MEDIA_TYPES = {".m4a": "audio/mp4", ".jpg": "image/jpeg", ".png": "image/png"}
 
 
 class TrackCache:
@@ -208,10 +201,8 @@ def add_session_routes(api: FastAPI) -> None:
 
     @api.get("/api/sessions/{session_id}/tracks/{track_id}" + SOUND)
     def sound(services: Using, session_id: str, track_id: str) -> FileResponse:
-        groups = tracks_of(services, session_id).timeline.groups
-        kinds = {track.id: track.kind for group in groups for track in group.tracks}
         path = folder_of(services, session_id) / c.FILE_AUDIO  # the one sound a session has
-        if kinds.get(track_id) != "audio" or not path.is_file():
+        if track_id != MUSIC or not path.is_file():
             raise HTTPException(NOT_FOUND, f"no sound of {track_id}")
         return FileResponse(path, media_type=AUDIO)
 
@@ -224,7 +215,7 @@ def add_session_song_routes(api: FastAPI) -> None:
         song = folder_of(services, session_id) / c.SONG_DIR
         if not song.is_dir():
             raise HTTPException(NOT_FOUND, "the session kept no song")
-        return file_of(audio_in(song))
+        return file_of(song / AUDIO_FILE)
 
     @api.get("/api/sessions/{session_id}/song" + COVER)
     def session_song_cover(services: Using, session_id: str) -> FileResponse:
@@ -356,15 +347,11 @@ def draft_folder(services: Services, draft_id: str) -> Path:
 
 
 def add_song_routes(api: FastAPI) -> None:
-    """The library of songs: listed, played, deleted."""
+    """The library of songs: listed, played as they are heard and as their stems, deleted."""
 
     @api.get("/api/songs")
     def songs(services: Using, offset: Offset, limit: PageSize) -> SongPage:
         return page_of(services.library.songs(), offset, limit)
-
-    @api.get("/api/marks")
-    def marks() -> SongMarks:
-        return marks_view()
 
     @api.delete("/api/songs/{song_id}", status_code=NO_CONTENT)
     def delete_song(services: Using, song_id: str) -> None:
@@ -373,7 +360,14 @@ def add_song_routes(api: FastAPI) -> None:
 
     @api.get("/api/songs/{song_id}" + SOUND)
     def song_sound(services: Using, song_id: str) -> FileResponse:
-        return file_of(audio_in(song_folder(services, song_id)))
+        return file_of(song_folder(services, song_id) / AUDIO_FILE)
+
+    @api.get("/api/songs/{song_id}/stems/{track}" + SOUND)  # by its place among them
+    def stem_sound(services: Using, song_id: str, track: int) -> FileResponse:
+        stems = list(stem_files(song_folder(services, song_id)).values())
+        if not 0 <= track < len(stems):
+            raise HTTPException(NOT_FOUND, f"the song has no stem {track}")
+        return file_of(stems[track])
 
     @api.get("/api/songs/{song_id}" + COVER)
     def song_cover(services: Using, song_id: str) -> FileResponse:
@@ -399,15 +393,6 @@ def add_draft_routes(api: FastAPI) -> None:
         except (AdamusError, OSError) as problem:
             raise HTTPException(INVALID, str(problem)) from problem
 
-    @api.post("/api/drafts/{draft_id}/marks")
-    def mark(services: Using, draft_id: str, request: SongMark) -> Song:
-        draft_folder(services, draft_id)
-        library = services.library
-        try:
-            return song_view(library.mark(draft_id, request.start_s, request.end_s, request.mark))
-        except AdamusError as problem:
-            raise HTTPException(INVALID, str(problem)) from problem
-
     @api.post("/api/drafts/{draft_id}/keep")
     def keep(services: Using, draft_id: str, request: DraftKept) -> Song:
         draft_folder(services, draft_id)
@@ -426,11 +411,7 @@ def add_draft_routes(api: FastAPI) -> None:
 
 
 def add_draft_file_routes(api: FastAPI) -> None:
-    """A draft to be played, and its picture."""
-
-    @api.get("/api/drafts/{draft_id}" + SOUND)
-    def draft_sound(services: Using, draft_id: str) -> FileResponse:
-        return file_of(audio_in(draft_folder(services, draft_id)))
+    """The picture of a draft, as the editor shows it."""
 
     @api.get("/api/drafts/{draft_id}" + COVER)
     def draft_cover(services: Using, draft_id: str) -> FileResponse:

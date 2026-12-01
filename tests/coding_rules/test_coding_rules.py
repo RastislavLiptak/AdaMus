@@ -257,13 +257,17 @@ BASICS = ("adamus.constants", "adamus.config", "adamus.errors", "adamus.parallel
 MAY_USE = {
     "detection": (*BASICS, "adamus.detection", "adamus.protocol"),
     "evaluation": (*BASICS, "adamus.detection", "adamus.protocol", "adamus.session_format",
+                   "adamus.song_library", "adamus.song_analysis", "adamus.stems",
                    "adamus.evaluation"),
     "realtime": (*BASICS, "adamus.detection", "adamus.protocol", "adamus.session_format",
-                 "adamus.datasets", "adamus.song_library", "adamus.realtime"),
-    "datasets": BASICS,
+                 "adamus.datasets", "adamus.song_library", "adamus.song_analysis", "adamus.stems",
+                 "adamus.realtime"),
+    "datasets": (*BASICS, "adamus.song_analysis", "adamus.stems"),
 }  # fmt: skip
+# the songs are data too, as what is found in them and the names of their stems
 PART_OF_MODULE = {"protocol.py": "detection", "datasets.py": "datasets",
-                  "song_library.py": "datasets"}  # fmt: skip  # the songs are data too
+                  "song_library.py": "datasets", "song_analysis.py": "datasets",
+                  "stems.py": "datasets"}  # fmt: skip
 
 
 @pytest.mark.parametrize("path", SOURCE_FILES, ids=named)

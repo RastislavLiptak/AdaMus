@@ -8,13 +8,15 @@ lies around zero as the filtered one does, and for an electrode of the detector 
 signal the detector worked on. filtered.f32 holds the window of every step; the steps
 overlap, so each adds what it ends with that the step before did not cover: the hop, or its
 whole window when it is the first or follows a gap. The music is an envelope with one bucket
-per sample of EEG; it begins when its first frame went to the output, once the stream had.
+per sample of EEG; it begins when its first frame went to the output, once the stream had. Each
+stem of it is its envelope in clips where it played and was heard, in a group of their own
+under the music, which folds apart from it.
 Then come the blocks the person was asked to keep, the chance of focus after every step (and
 which steps had a signal too disturbed to use), and which state the music was told to follow.
 The lines of adamus.log come with the moment each was written, so that playing the session
-shows them as they came; a line without a time goes on with the one before it, as a traceback
-does. So do the events of the session, each at the sample it came with, and where the music
-went in its song, each when it went there. The app is told what to draw only: titles, groups,
+shows them as they came (among them what the music did, and where in its song); a line without
+a time goes on with the one before it, as a traceback does. So do the events of the session,
+each at the sample it came with. The app is told what to draw only: titles, groups,
 captions, the colours of the palette and what they stand for.
 """
 
@@ -32,6 +34,8 @@ from adamus.evaluation.session_reader import SessionFolder, load_session_folder
 from adamus.server.api_models import (
     AudioTrack,
     Band,
+    Clip,
+    ClipTrack,
     Colour,
     Console,
     ConsoleLine,
@@ -44,19 +48,24 @@ from adamus.server.api_models import (
     Track,
     TrackGroup,
 )
-from adamus.session_format import EVENT_ERROR, read_log_line
+from adamus.session_format import EVENT_ERROR, METER, METER_HZ, MUSIC_STARTS, read_log_line
+from adamus.song_analysis import decibels, quiet_runs, unheard
+from adamus.stems import shown, title_of
 
 SCALE_PERCENTILE = 99.5  # of the filtered signal that fits into its track; spikes may leave it
 NICE_STEPS = (1.0, 2.0, 5.0)  # a scale is one of these times a power of ten
 DECIMAL = 10.0
 MUSIC, DETECTION, CONTROL = "music", "detection", "control"  # track ids
 SIGNAL_PREFIX = "signal-"  # then the name of the electrode
+STEM_PREFIX = "stem-"  # then the name of the stem
 TITLES = {MUSIC: "Music", DETECTION: "Detection", CONTROL: "Music Control"}
-# the groups of the tracks, from the top: what was heard, the focus that steered it, the EEG
-# the focus was found in
-MUSIC_GROUP, FOCUS_GROUP, EEG_GROUP = "Music", "Focus", "EEG"
+# the groups of the tracks, from the top: what was heard, the stems it was heard in, the focus
+# that steered it, the EEG the focus was found in
+MUSIC_GROUP, STEMS_GROUP, FOCUS_GROUP, EEG_GROUP = "Music", "Stems", "Focus", "EEG"
 # Their colours, which the results of each kind take on the dashboard too.
-GROUP_COLOURS: dict[str, Colour] = {EEG_GROUP: "teal", FOCUS_GROUP: "purple", MUSIC_GROUP: "pink"}
+GROUP_COLOURS: dict[str, Colour] = {
+    EEG_GROUP: "teal", FOCUS_GROUP: "purple", MUSIC_GROUP: "pink", STEMS_GROUP: "pink",
+}  # fmt: skip
 CAPTIONS = {DETECTION: "chance of focus under the protocol", CONTROL: "the state it followed"}
 SIGNAL_UNIT = "µV"
 # the colours the states are drawn in
@@ -65,13 +74,12 @@ RESTING: Colour = "indigo"
 REJECTED: Colour = "gray"
 STATE_COLOURS: dict[str, Colour] = {c.FOCUS: FOCUSED, c.REST: RESTING}  # of the blocks
 LEGEND: dict[Colour, str] = {FOCUSED: "Focus", RESTING: "Rest", REJECTED: "Rejected"}
-LOG, EVENTS, MUSIC_CONSOLE = "Log", "Events", "Music"  # the titles of the consoles
+LOG, EVENTS = "Log", "Events"  # the titles of the consoles
 SAMPLE_TYPE = np.float32  # of the samples sent to the app
 Placing = Callable[[float], float]  # a moment of the time of day to its time on the timeline
 SEVERITIES: dict[str, Severity] = {
     "DEBUG": "debug", "INFO": "info", "WARNING": "warning", "ERROR": "error", "CRITICAL": "error",
 }  # fmt: skip  # the levels adamus.log writes
-SONG_TIME = "{minutes}:{seconds:04.1f}"  # a place in the song, as 1:05.3
 
 
 @dataclass(frozen=True)
@@ -241,11 +249,11 @@ def detection_track(session: SessionFolder, end_s: float) -> CurveTrack:
 def told_spans(
     session: SessionFolder, start_s: float, end_s: float
 ) -> list[tuple[float, float, str]]:
-    """The state the music was told to follow, span by span. The music starts at rest; a step
-    tells it at its end, and what it told holds until the next, so a step that told nothing
-    leaves the music as it was."""
+    """The state the music was told to follow, span by span, from MUSIC_STARTS: a step tells it
+    at its end, and what it told holds until the next, so a step that told nothing leaves the
+    music as it was."""
     ends = [tick["n_end"] / session.fs for tick in session.ticks]
-    state = c.REST
+    state = MUSIC_STARTS
     spans = [(start_s, ends[0] if ends else end_s, state)]
     for index, tick in enumerate(session.ticks):
         state = tick["told"] or state
@@ -275,6 +283,44 @@ def sound_tracks(
             reference=None, above=None, below=None, bands=[], stepped=True,
         )]  # fmt: skip
     return [audio.model_copy(update={"caption": f"faded: {CAPTIONS[CONTROL]}", "level": steps})]
+
+
+def stem_tracks(
+    session: SessionFolder, start_s: float
+) -> tuple[list[Track], dict[str, np.ndarray]]:
+    """Each stem of the music, beginning with the music at ``start_s``: its envelope in clips
+    where it played and was heard (song_analysis.unheard, against the loudest any stem played);
+    none without its stems' meter, or the song it played."""
+    meter = session.stem_meter()
+    if meter is None:
+        return [], {}
+    names, rows = meter
+    low, high, gain = (rows[:, :, METER.index(column)] for column in ("low", "high", "gain"))
+    peaks = np.maximum(np.abs(low), np.abs(high))  # of each stem, row by row
+    loudest = float(peaks.max(initial=0.0)) or 1.0  # all silent: none heard
+    tracks: list[Track] = []
+    data: dict[str, np.ndarray] = {}
+    for name in shown(names):
+        index = names.index(name)
+        level_db = decibels((peaks[:, index] / loudest) ** 2)
+        played = (gain[:, index] > 0) & ~unheard(level_db, 1 / METER_HZ)
+        track_id = STEM_PREFIX + name
+        tracks.append(ClipTrack(
+            id=track_id, title=title_of(name), caption=None, start_s=start_s,
+            duration_s=len(rows) / METER_HZ, rate_hz=METER_HZ, buckets=len(rows),
+            clips=clips_of(played, start_s),
+        ))  # fmt: skip
+        data[track_id] = np.concatenate([low[:, index], high[:, index]]).astype(SAMPLE_TYPE)
+    return tracks, data
+
+
+def clips_of(playing: np.ndarray, start_s: float) -> list[Clip]:
+    """Each run of the rows of a stems' meter, METER_HZ a second from ``start_s``, in which a
+    stem played."""
+    return [
+        Clip(start_s=start_s + a / METER_HZ, end_s=start_s + b / METER_HZ)
+        for a, b in quiet_runs(~playing, 0.0, 1 / METER_HZ)
+    ]
 
 
 def severity_of(said: str) -> Severity:
@@ -316,7 +362,9 @@ def event_lines(session: SessionFolder) -> list[ConsoleLine]:
     holds, then what it says; each at the samples received when it happened."""
     lines = []
     for event in session.events:
-        held = [f"{key}={value}" for key, value in event.items() if key not in NOT_SHOWN]
+        held = [
+            f"{key}={shown_value(value)}" for key, value in event.items() if key not in NOT_SHOWN
+        ]
         said = [str(value) for key, value in event.items() if key in SAID]
         text = " ".join([event["type"], *held, *said])
         severity: Severity = "error" if event["type"] == EVENT_ERROR else "info"
@@ -326,21 +374,12 @@ def event_lines(session: SessionFolder) -> list[ConsoleLine]:
     return lines
 
 
-def song_time(seconds: float) -> str:
-    minutes, rest = divmod(seconds, 60)
-    return SONG_TIME.format(minutes=int(minutes), seconds=rest)
-
-
-def music_lines(session: SessionFolder, place: Placing | None) -> list[ConsoleLine]:
-    """Where the music went in its song, each when it went there: why (it started, a part ran
-    out, the state switched), the state it followed, and from where to where in the song."""
-    lines = []
-    for went in session.music_decisions:
-        at = place(went["t"]) if place is not None else went["n"] / session.fs
-        whence = "" if went["from_s"] is None else f"{song_time(went['from_s'])} → "
-        text = f"{went['kind']} {went['mark'].lower()}: {whence}{song_time(went['to_s'])}"
-        lines.append(ConsoleLine(time_s=at, source=None, severity="info", text=text))
-    return lines
+def shown_value(value: object) -> str:
+    """A value of an event as the console shows it: a list as its items and a mapping as its
+    keys with their values, comma by comma."""
+    if isinstance(value, dict):
+        return ",".join(f"{key}:{item:.2g}" for key, item in value.items())
+    return ",".join(map(str, value)) if isinstance(value, list) else str(value)
 
 
 def colours_of(track: Track) -> list[Colour | None]:
@@ -376,16 +415,17 @@ def session_tracks(folder: Path) -> SessionTracks:
     start_s, end_s = min([0.0, *(track.start_s for track in audio)]), max(ends)
     focus: list[Track] = [detection_track(session, end_s)]
     sound = sound_tracks(session, music[0] if music else None, start_s, end_s)
-    grouped = ((MUSIC_GROUP, sound), (FOCUS_GROUP, focus), (EEG_GROUP, signals))
+    stems, stem_data = stem_tracks(session, music[0].start_s) if music else ([], {})
+    grouped = [(MUSIC_GROUP, sound), *([(STEMS_GROUP, stems)] if stems else []),
+               (FOCUS_GROUP, focus), (EEG_GROUP, signals)]  # fmt: skip
     groups = [TrackGroup(title=title, colour=GROUP_COLOURS[title], tracks=tracks)
               for title, tracks in grouped]  # fmt: skip
     consoles = [Console(title=LOG, lines=session_log(folder, place)),
-                Console(title=EVENTS, lines=event_lines(session)),
-                Console(title=MUSIC_CONSOLE, lines=music_lines(session, place))]  # fmt: skip
+                Console(title=EVENTS, lines=event_lines(session))]  # fmt: skip
     drawn = [track for group in groups for track in group.tracks]
     colours: list[Colour | None] = [colour for track in drawn for colour in colours_of(track)]
     timeline = Timeline(
         start_s=start_s, end_s=end_s, groups=groups, legend=legend_of(colours), consoles=consoles,
     )  # fmt: skip
-    samples = data if music is None else {**data, MUSIC: music[1]}
+    samples = {**data, **stem_data, **({MUSIC: music[1]} if music else {})}
     return SessionTracks(timeline, samples)

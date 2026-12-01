@@ -1,7 +1,7 @@
-// The song library, in its window, which the Window menu opens: a song selected, then changed in
-// the editor, a sheet over the window: its title, and its parts, where a stretch dragged over
-// clings to the part beside it. The stand-in song is renamed and marked anew, rest then focus,
-// then given its title back, so the test starts an app of its own.
+// The song library, in its window, which the Window menu opens: a song selected, a stem of it
+// muted and heard again, the song put somewhere by a click on that stem's track, then the song
+// changed in the editor, a sheet over the window, which cannot keep a song without a title. The
+// stand-in song is renamed, then given its title back, so the test starts an app of its own.
 import XCTest
 
 final class LibraryTests: WindowTests {
@@ -14,23 +14,24 @@ final class LibraryTests: WindowTests {
         XCTAssertTrue(row.staticTexts["Unknown Artist"].waitForExistence(timeout: patience), "as Apple Music lists it")
         row.click()
         XCTAssertTrue(window.buttons["Play Song"].waitForExistence(timeout: patience), "the song")
+        let mute = window.buttons["Mute Drums"]
+        XCTAssertTrue(mute.exists, "each of its stems under it, with a button that mutes it")
+        mute.click()
+        XCTAssertTrue(window.buttons["Unmute Drums"].waitForExistence(timeout: patience), "muted")
+        window.buttons["Unmute Drums"].click()
+        XCTAssertTrue(window.buttons["Mute Drums"].waitForExistence(timeout: patience), "heard again")
+        let length = secondsLeft(in: window)
+        window.descendants(matching: .any)["Drums Track"].coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
+            .click()
+        XCTAssertEqual(
+            secondsLeft(in: window), length / 4, accuracy: 1, "a click on a stem's track puts the song there")
 
         let editor = edit(window)
-        let track = editor.descendants(matching: .any)["Song Track"]
         let done = editor.buttons["Done"]
-        XCTAssertTrue(done.isEnabled, "marked rest and focus as it is")
-        drag(along: track, from: 0.01, to: 0.995)  // its end clings to the end of the song
-        let menu = app.popovers.firstMatch
-        XCTAssertTrue(menu.buttons["Remove Mark"].waitForExistence(timeout: patience), "a menu over what is selected")
-        menu.buttons["Remove Mark"].click()
-        XCTAssertTrue(menu.waitForNonExistence(timeout: patience), "the menu closes once a mark is chosen")
+        XCTAssertTrue(done.isEnabled, "named as it is")
+        retitle(editor, " ")
         let disabled = expectation(for: NSPredicate(format: "isEnabled == false"), evaluatedWith: done)
-        XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: patience), .completed, "no focus: it cannot be kept")
-        // marked anew: its first half rest, its second focus, whose end dragged near the rest clings to it
-        drag(along: track, from: 0.005, to: 0.5)  // beside the track: from its start
-        menu.buttons["Rest"].click()
-        drag(along: track, from: 0.995, to: 0.505)
-        menu.buttons["Focus"].click()
+        XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: patience), .completed, "no title: it cannot be kept")
         retitle(editor, "Tokyo")
         XCTAssertTrue(becomesEnabled(done))
         done.click()
@@ -58,12 +59,5 @@ final class LibraryTests: WindowTests {
         field.click()
         field.typeKey("a", modifierFlags: .command)
         field.typeText(title)
-    }
-
-    /// Drag along ``element`` from the share ``from`` of its width to ``to``, at its middle height.
-    private func drag(along element: XCUIElement, from: CGFloat, to: CGFloat) {
-        let start = element.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5))
-        start.click(
-            forDuration: 0.1, thenDragTo: element.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.5)))
     }
 }

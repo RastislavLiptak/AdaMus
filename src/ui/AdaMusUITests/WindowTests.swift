@@ -29,6 +29,9 @@ class WindowTests: XCTestCase {
         }
         continueAfterFailure = false
         app.launchEnvironment = ["ADAMUS_PROGRAM_ADDRESS": address, "ADAMUS_PROGRAM_TOKEN": token]
+        // as a new app, restoring nothing, its windows where XCTest reaches them, wherever the
+        // operator works (WindowHook.toTheMainDisplay in the app)
+        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES", "-OnTheMainDisplay", "YES"]
         let first = WindowTests.launched.insert(ObjectIdentifier(Self.self)).inserted
         if Self.startsTheAppAnew || first || [.notRunning, .unknown].contains(app.state) {
             app.launch()  // and the app running before ended
@@ -88,6 +91,17 @@ class WindowTests: XCTestCase {
     func text(_ said: String, in sheet: XCUIElement) -> XCUIElement {
         sheet.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", said, said))
             .firstMatch
+    }
+
+    /// The seconds left of the sound shown in ``element``, as the time under its track says
+    /// them (“−1:05”).
+    func secondsLeft(in element: XCUIElement) -> Double {
+        let clock = "−[0-9]+:[0-9]{2}"
+        let left = element.staticTexts.matching(
+            NSPredicate(format: "label MATCHES %@ OR value MATCHES %@", clock, clock)
+        ).firstMatch
+        let shown = (left.label.isEmpty ? left.value as? String : left.label) ?? ""  // as text() reads
+        return shown.dropFirst().split(separator: ":").compactMap { Double($0) }.reduce(0) { $0 * 60 + $1 }
     }
 
     func becomesEnabled(_ element: XCUIElement) -> Bool {

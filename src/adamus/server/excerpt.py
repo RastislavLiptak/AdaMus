@@ -4,10 +4,11 @@ everything the session holds between those two moments, as one JSON document.
 It reads without the window: the session and where its folder is, the part in the time of the
 timeline (as the app shows it too) and in samples, a summary of the part, then its data: the
 blocks of the protocol over it, every step of the detector in it, the music and the state it
-was told to follow, every electrode, the lines of the log, the events, where the music went in
-its song, the configuration the session ran with and its files. Times are seconds of the
-timeline: 0 is the first sample of EEG. A table is its columns and its rows; a list of numbers
-stays on one line, so that it reads as a table.
+was told to follow, how loud each stem of its song played and when it did, every electrode,
+the lines of the log (what the music did among them), the events, the configuration the session
+ran with and its files. Times are seconds of the timeline: 0 is the first sample
+of EEG. A table is its columns and its rows; a list of numbers stays on one line, so that it
+reads as a table.
 """
 
 import json
@@ -23,7 +24,15 @@ import numpy as np
 from adamus import constants as c
 from adamus.datasets import person_of
 from adamus.evaluation.session_reader import SessionFolder, load_session_folder
-from adamus.server.api_models import AudioTrack, Console, ConsoleLine, SignalTrack, Track
+from adamus.server.api_models import (
+    AudioTrack,
+    ClipTrack,
+    Console,
+    ConsoleLine,
+    EnvelopeTrack,
+    SignalTrack,
+    Track,
+)
 from adamus.server.dashboard_sections import caution_of, trained_on
 from adamus.server.timeline import (
     LOG,
@@ -32,10 +41,10 @@ from adamus.server.timeline import (
     step_times,
     told_spans,
 )
-from adamus.session_format import Tick, name_of
+from adamus.session_format import SECONDS_PER_MINUTE, Tick, name_of
 
 TENTHS = 10  # the app shows times to a tenth of a second
-SECONDS_PER_MINUTE, SECONDS_PER_HOUR = 60, 3600
+SECONDS_PER_HOUR = 60 * SECONDS_PER_MINUTE
 HALF = 0.5
 SECONDS, MICROVOLTS, CHANCE = 3, 2, 4  # decimals kept of each
 DECIBELS = 20.0  # of a ratio of amplitudes
@@ -45,8 +54,8 @@ ROW_MARKED = r'"<row (\d+)>"'
 SPREAD = (np.min, np.max, np.std)  # of the samples of an electrode in the part
 SAMPLE_0_LINE = 2  # of eeg.csv: its first line names the electrodes
 FILES = (
-    c.FILE_TICKS, c.FILE_FILTERED, c.FILE_RAW, c.FILE_EVENTS, c.FILE_MUSIC, c.FILE_LOG,
-    c.FILE_AUDIO, c.SONG_DIR, c.FILE_META, c.FILE_METRICS, c.FILE_CONFIG,
+    c.FILE_TICKS, c.FILE_FILTERED, c.FILE_RAW, c.FILE_EVENTS, c.FILE_LOG,
+    c.FILE_AUDIO, c.FILE_STEMS, c.SONG_DIR, c.FILE_META, c.FILE_METRICS, c.FILE_CONFIG,
 )  # fmt: skip  # the song: a folder
 STEP_COLUMNS = [
     "k", "end_s", "t_eeg", "block_index", "block_label", "full_window", "valid", "f", "f_held",
@@ -193,16 +202,6 @@ def events_in(session: SessionFolder, start_s: float, end_s: float) -> list[dict
     ]
 
 
-def decisions_in(session: SessionFolder, start_s: float, end_s: float) -> list[dict[str, Any]]:
-    """Where the music went in its song in the part, as music.jsonl holds it, each with the time
-    on the timeline of the samples received when it was noted."""
-    return [
-        {"time_s": rounded(went["n"] / session.fs, SECONDS), **went}
-        for went in session.music_decisions
-        if start_s <= went["n"] / session.fs <= end_s
-    ]
-
-
 def summary_data(
     session: SessionFolder, tracks: SessionTracks, start_s: float, end_s: float
 ) -> dict[str, Any]:
@@ -298,14 +297,26 @@ def music_data(
             **loudness(audio, tracks.samples[MUSIC], start_s, end_s),
         }
     data["told"] = table(["from_s", "to_s", "state"], told)
+    stems = [track for track in all_tracks(tracks) if isinstance(track, ClipTrack)]
+    data["stems"] = table(["stem", "peak_dbfs", "median_peak_dbfs"], [
+        [stem.title, *loudness(stem, tracks.samples[stem.id], start_s, end_s).values()]
+        for stem in stems
+    ])  # fmt: skip
+    data["stems_played"] = table(["stem", "from_s", "to_s"], [
+        [stem.title, rounded(max(clip.start_s, start_s), SECONDS),
+         rounded(min(clip.end_s, end_s), SECONDS)]
+        for stem in stems
+        for clip in stem.clips
+        if overlaps(clip.start_s, clip.end_s, start_s, end_s)
+    ])  # fmt: skip
     return data
 
 
 def loudness(
-    audio: AudioTrack, peaks: np.ndarray, start_s: float, end_s: float
+    audio: EnvelopeTrack, peaks: np.ndarray, start_s: float, end_s: float
 ) -> dict[str, float | None]:
-    """The loudest peak of the music in the part, and the middle of its peaks, in dBFS; None
-    where the music does not reach the part."""
+    """The loudest peak of a sound in the part, and the middle of its peaks, in dBFS; None
+    where the sound does not reach the part."""
     low, high = peaks[: audio.buckets], peaks[audio.buckets :]
     first = max(0, math.floor((start_s - audio.start_s) * audio.rate_hz))
     last = min(audio.buckets, math.ceil((end_s - audio.start_s) * audio.rate_hz))
@@ -372,7 +383,6 @@ def excerpt_of(folder: Path, tracks: SessionTracks, start_s: float, end_s: float
         "eeg": eeg_data(tracks, start_s, end_s),
         "log": log_data(tracks, start_s, end_s),
         "events": events_in(session, start_s, end_s),
-        "music_decisions": decisions_in(session, start_s, end_s),
         "configuration": session.settings,
         "files": {name: str((folder / name).resolve()) for name in present},
     }

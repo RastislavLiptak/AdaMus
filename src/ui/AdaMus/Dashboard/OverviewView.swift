@@ -10,7 +10,7 @@ struct OverviewView: View {
     let dashboard: Dashboard
     let electrodes: ElectrodeSet?
     /// Where the song the session kept is played from, and its picture.
-    let songFiles: (Song) -> (sound: URL, cover: URL?)
+    let songFiles: (Song) -> (sound: Sound, cover: URL?)
     let player: SoundPlayer
 
     var body: some View {
@@ -131,19 +131,22 @@ struct FactView: View {
     }
 }
 
-/// The main results, all in one row where they fit, otherwise in rows as full as each other;
-/// each row as high as its highest box.
+/// The main results in the rows the program gives them (those of the signal, then those of the
+/// music), each all in one row where it fits, otherwise in rows as full as each other, never
+/// mixed with another; each row as high as its highest box.
 struct Results: View {
-    let highlights: [Highlight]
+    let highlights: [[Highlight]]
     @State private var width: CGFloat = 0
 
     var body: some View {
-        let inARow = Self.inARow(count: highlights.count, width: width)
         Grid(horizontalSpacing: Metrics.Spacing.regular, verticalSpacing: Metrics.Spacing.regular) {
-            ForEach(Array(stride(from: 0, to: highlights.count, by: inARow)), id: \.self) { first in
-                GridRow(alignment: .top) {
-                    ForEach(highlights[first..<min(first + inARow, highlights.count)], id: \.self) {
-                        ResultBox(highlight: $0)
+            ForEach(Array(highlights.enumerated()), id: \.offset) { _, group in
+                let inARow = Self.inARow(count: group.count, width: width)
+                ForEach(Array(stride(from: 0, to: group.count, by: inARow)), id: \.self) { first in
+                    GridRow(alignment: .top) {
+                        ForEach(group[first..<min(first + inARow, group.count)], id: \.self) {
+                            ResultBox(highlight: $0)
+                        }
                     }
                 }
             }
