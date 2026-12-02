@@ -15,8 +15,16 @@ from scipy.stats import mannwhitneyu, pearsonr
 from adamus import constants as c
 from adamus.errors import AdamusError
 from adamus.evaluation.session_reader import NOT_COMPLETE, SessionFolder, load_session_folder
-from adamus.session_format import EVENT_MUSIC_END, EVENT_MUSIC_START, METER, METER_HZ, MUSIC_STARTS
+from adamus.session_format import (
+    EVENT_MUSIC_END,
+    EVENT_MUSIC_START,
+    JUMP,
+    METER,
+    METER_HZ,
+    MUSIC_STARTS,
+)
 from adamus.song_analysis import levels
+from adamus.song_library import song_in
 from adamus.stems import gain_of
 
 Result = dict[str, Any]  # a part of metrics.json
@@ -170,6 +178,31 @@ def music_response_times(session: SessionFolder) -> list[float]:
     return times
 
 
+def song_heard(session: SessionFolder) -> float | None:
+    """The share of the length of the song that the music played at least once, as adamus.log
+    has it: it goes on through the song from each place the log says it was at, and after each
+    jump from where it jumped to, until the next jump or its end. The log says each within a
+    step of the session (poll_s), so each stretch played is known to within that. None when the
+    music never began, or the session did not end it."""
+    ended, moves = session.event(EVENT_MUSIC_END), session.music_moves()
+    if session.song is None or ended is None or not moves:
+        return None
+    at, _, place = moves[0]
+    begun, stretches = place, []
+    for written, kind, where in moves[1:]:
+        if kind == JUMP:
+            stretches.append((begun, place + written - at))
+            begun = where
+        at, place = written, where
+    stretches.append((begun, place + ended["t"] - at))
+    length = song_in(session.song).duration_s
+    heard, reached = 0.0, 0.0  # seconds heard, and how far into the song they are counted
+    for begin, end in sorted(stretches):
+        heard += max(0.0, min(end, length) - max(begin, reached))
+        reached = max(reached, min(end, length))
+    return heard / length
+
+
 def state_at(changes: list[tuple[float, str]], times: np.ndarray) -> np.ndarray:
     """Whether the music was told focus at each of ``times``: 1 if it was, 0 if rest."""
     at = np.array([seconds for seconds, _ in changes])
@@ -289,6 +322,7 @@ def compute_metrics(directory: Path) -> Result:
         "step_interval_s": step_regularity(session),
         "music_response_s": music,
         **audio_metrics(session, response_s),
+        "song_heard": song_heard(session),
         # From a change of state to an audible change: the detector's response time, then the
         # music's.
         "total_response_s": None if response_s is None else {

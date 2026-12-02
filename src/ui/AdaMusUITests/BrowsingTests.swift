@@ -22,7 +22,7 @@ final class BrowsingTests: WindowTests {
         XCTAssertTrue(started.appears(), "the overview first")
         for result in [
             "Focus Detected", "Rest Detected", "Usable Signal", "Music Response", "Music Follows Control",
-            "Music Tells States Apart",
+            "Music Tells States Apart", "Song Heard",
         ] {
             XCTAssertTrue(saying("\(result), ", in: app).appears(), "\(result): its box, read as one, with its value")
         }

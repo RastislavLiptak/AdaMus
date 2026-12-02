@@ -98,6 +98,8 @@ def highlights_of(statistics: Statistics, metrics: dict[str, Any]) -> list[list[
              f"how its loudness rises and falls with focus, over {MACRO_S:g} s", MUSIC),
             ("Music Tells States Apart", following.get("auc"), "decimal",
              "chance a step of focus sounds louder than one of rest", MUSIC),
+            ("Song Heard", metrics.get("song_heard"), "percent",
+             "of the song played at least once", MUSIC),
         ],
     ]  # fmt: skip
     return [

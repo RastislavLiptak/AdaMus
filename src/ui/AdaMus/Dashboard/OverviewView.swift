@@ -133,21 +133,24 @@ struct FactView: View {
 
 /// The main results in the rows the program gives them (those of the signal, then those of the
 /// music), each all in one row where it fits, otherwise in rows as full as each other, never
-/// mixed with another; each row as high as its highest box.
+/// mixed with another. Each row reaches from edge to edge, its boxes as wide as each other
+/// whatever the other rows hold (three wider over four narrower), and as high as its highest.
 struct Results: View {
     let highlights: [[Highlight]]
     @State private var width: CGFloat = 0
 
     var body: some View {
-        Grid(horizontalSpacing: Metrics.Spacing.regular, verticalSpacing: Metrics.Spacing.regular) {
+        VStack(spacing: Metrics.Spacing.regular) {
             ForEach(Array(highlights.enumerated()), id: \.offset) { _, group in
                 let inARow = Self.inARow(count: group.count, width: width)
                 ForEach(Array(stride(from: 0, to: group.count, by: inARow)), id: \.self) { first in
-                    GridRow(alignment: .top) {
+                    HStack(alignment: .top, spacing: Metrics.Spacing.regular) {
                         ForEach(group[first..<min(first + inARow, group.count)], id: \.self) {
-                            ResultBox(highlight: $0)
+                            // all as flexible, so that the row is shared out evenly
+                            ResultBox(highlight: $0).frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }
+                    .fixedSize(horizontal: false, vertical: true)  // as high as its highest box
                 }
             }
         }

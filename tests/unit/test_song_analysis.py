@@ -34,6 +34,7 @@ from adamus.song_analysis import (
     k_weighted,
     levels,
     paused,
+    present_in,
     rest_of,
     section_starts,
     sync,
@@ -498,3 +499,15 @@ def test_without_the_internet_the_model_that_finds_the_beats_says_what_it_needs(
     with pytest.raises(AdamusError, match="connected to the internet"):
         song_analysis.tracker()
     song_analysis.tracker.cache_clear()  # the real one again for the tests after
+
+
+def test_a_stem_silent_all_along_is_not_in_the_song_one_heard_once_is():
+    """Heard is UNHEARD_DB under the loudest of the song at most, however briefly: a stem of a
+    single click just over it is in the song, one just under it all along is not."""
+    rate = 1000
+    mixture = np.ones(10 * rate)  # a stretch is LEVEL_S
+    once = np.zeros(10 * rate)
+    once[rate : rate + 20] = 10 ** ((-UNHEARD_DB + 0.5) / 20)  # two stretches just over
+    under = np.full(10 * rate, 10 ** ((-UNHEARD_DB - 0.5) / 20))
+    stems = {"under": under, "once": once, "silent": np.zeros(10 * rate), "whole": mixture}
+    assert present_in(mixture, stems, rate) == ["once", "whole"]

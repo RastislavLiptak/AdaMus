@@ -21,7 +21,8 @@ from adamus.evaluation.metrics import analyze
 from adamus.realtime.session import SessionResult, real_devices, run_session
 from adamus.realtime.song_player import SongPlayer
 from adamus.session_format import EVENT_MUSIC_END, REASON_END_OF_STREAM, START, SWITCH, read_jsonl
-from adamus.song_library import Library, song_in
+from adamus.song_analysis import rest_of
+from adamus.song_library import Library, analysis_in, song_in
 from tests.support.finished_sessions import music_lines, synthetic_signals
 from tests.support.project_paths import CONFIG_FILE, require_reference_model
 from tests.support.stand_in_machine import place_focus_model
@@ -163,6 +164,16 @@ def test_the_music_follows_the_control(runs):
     assert metrics["music_following"]["r"] > 0.5 and metrics["music_following"]["auc"] > 0.7
     expected = metrics["response_time_s"]["rise_median_s"] + response
     assert metrics["total_response_s"]["rise_s"] == expected
+
+
+def test_all_of_the_song_the_music_can_play_was_heard(runs):
+    """The session is longer than twice its song, in which the jukebox plays all of it that it
+    plays (jukebox); what was heard is read from the log, to within a tenth of a second a jump."""
+    song = runs["first"]["folder"] / c.SONG_DIR
+    analysis = analysis_in(song)
+    beats, part = np.array(analysis.beats), rest_of(analysis).part
+    playable = float(np.sum(beats[part + 1] - beats[part])) / song_in(song).duration_s
+    assert runs["first"]["metrics"]["song_heard"] == pytest.approx(playable, abs=0.01)
 
 
 def test_the_music_logs_where_it_went_in_its_song(runs):

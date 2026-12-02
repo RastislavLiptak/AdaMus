@@ -265,6 +265,7 @@ def music_section(session: SessionFolder, metrics: dict[str, Any]) -> Section:
         *spread_facts("Music Response", response, ("median", PERCENTILE_KEY, "max")),
         fact("Music Follows Control (Correlation)", following.get("r"), "decimal"),
         fact("Music Tells States Apart (AUC)", following.get("auc"), "decimal"),
+        fact("Song Heard", metrics.get("song_heard"), "percent"),
         fact("Time to Music in Focus", total.get("rise_s"), "duration"),
         fact("Time to Music at Rest", total.get("fall_s"), "duration"),
         fact("Audio Dropouts", dropouts.get("count"), "count"),

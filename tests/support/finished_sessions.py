@@ -1,6 +1,5 @@
 """Running a whole session over prepared data, with stand-ins for all devices."""
 
-import re
 from pathlib import Path
 from typing import Any
 
@@ -13,10 +12,9 @@ from adamus.realtime.eeg_source import RecordingSource
 from adamus.realtime.session import Devices, Session
 from adamus.session_format import (
     EVENT_ERROR,
-    MUSIC_LOG,
-    SECONDS_PER_MINUTE,
     read_jsonl,
     read_log_line,
+    read_music_line,
 )
 from tests.support import synthetic_dataset
 from tests.support.project_paths import CONFIG_FILE
@@ -29,8 +27,6 @@ from tests.support.stand_in_devices import (
 from tests.support.synthetic_dataset import board_matrix
 
 FS = c.DETECTOR_FS  # of Muse 2, the headset of the configuration
-# a line of adamus.log of what the music did, as the session writes it
-MUSIC_LINE = re.compile(re.escape(MUSIC_LOG).replace("%s", r"(\S+)") + "$")
 N, H, CONTEXT = Steps.at(FS).window, Steps.at(FS).hop, Steps.at(FS).context
 
 
@@ -40,12 +36,10 @@ def music_lines(folder: Path) -> list[dict[str, Any]]:
     found = []
     for line in (folder / c.FILE_LOG).read_text(encoding="utf-8").splitlines():
         read = read_log_line(line)
-        said = None if read is None else MUSIC_LINE.search(read[1])
+        said = None if read is None else read_music_line(read[1])
         if read is not None and said is not None:
-            kind, state, place = said.groups()
-            minutes, seconds = place.split(":")
-            song_s = SECONDS_PER_MINUTE * int(minutes) + float(seconds)
-            found.append({"t": read[0], "kind": kind, "state": state.upper(), "song_s": song_s})
+            kind, state, song_s = said
+            found.append({"t": read[0], "kind": kind, "state": state, "song_s": song_s})
     return found
 
 

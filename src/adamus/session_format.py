@@ -171,6 +171,27 @@ def song_place(seconds: float) -> str:
     return f"{int(minutes)}:{rest:05.2f}"
 
 
+def song_seconds(place: str) -> float:
+    """The seconds of a place in a song as song_place shows it."""
+    minutes, _, seconds = place.partition(":")
+    return int(minutes) * SECONDS_PER_MINUTE + float(seconds)
+
+
+#: A line of adamus.log the music wrote (MUSIC_LOG): what it did, the state, where in its song.
+MUSIC_LINE = re.compile(re.escape(MUSIC_LOG).replace("%s", r"(\S+)") + "$")
+
+
+def read_music_line(said: str) -> tuple[str, str, float] | None:
+    """What the music did, the state it followed (REST or FOCUS) and where in its song
+    (seconds), as what a line of adamus.log says (read_log_line) tells it; None for a line of
+    anything else."""
+    found = MUSIC_LINE.search(said)
+    if found is None:
+        return None
+    did, state, place = found.groups()
+    return did, state.upper(), song_seconds(place)
+
+
 def read_log_line(line: str) -> tuple[float, str] | None:
     """When a line of a log was written, and what it says; None for a line without a time,
     which goes on with the line before it (as a traceback does)."""

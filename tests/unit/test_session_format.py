@@ -12,6 +12,7 @@ from hypothesis import strategies as st
 from adamus import constants as c
 from adamus.errors import AdamusError
 from adamus.session_format import (
+    MUSIC_LOG,
     SESSION_NAME,
     Event,
     Meta,
@@ -22,7 +23,9 @@ from adamus.session_format import (
     name_of,
     read_jsonl,
     read_log_line,
+    read_music_line,
     song_place,
+    song_seconds,
 )
 from tests.support.handmade_session_folders import event, tick, write_session_folder
 
@@ -112,3 +115,15 @@ def test_a_last_line_cut_short_is_left_out_and_a_whole_one_kept(tmp_path):
 )
 def test_a_place_in_a_song_is_its_minutes_and_its_seconds_to_a_hundredth(seconds, shown):
     assert song_place(seconds) == shown
+
+
+@given(st.floats(min_value=0, max_value=3600))
+def test_a_place_in_a_song_is_read_back_as_shown(seconds):
+    assert song_seconds(song_place(seconds)) == pytest.approx(round(seconds, 2), abs=1e-9)
+
+
+def test_what_the_music_did_is_read_back_from_its_line_of_the_log():
+    said = "INFO adamus.realtime.session: " + MUSIC_LOG % ("jump", "rest", song_place(167.86))
+    assert read_music_line(said) == ("jump", c.REST, pytest.approx(167.86))
+    assert read_music_line("INFO adamus.realtime.session: music started") is None
+    assert read_music_line("INFO adamus: " + MUSIC_LOG % ("jump", "rest", "0:01.00") + " !") is None

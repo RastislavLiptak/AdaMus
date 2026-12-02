@@ -219,6 +219,23 @@ def test_a_recording_and_its_stems_past_full_scale_are_made_quieter_together(
     assert whole == pytest.approx(stereo["mixture"] / louder, abs=4 * STORED)  # as much quieter
 
 
+def test_a_stem_silent_all_along_is_not_kept_one_heard_only_once_is(monkeypatch, library):
+    """As the song's own stems would have none of an instrument it has not."""
+
+    def with_two_more(song, told):
+        stems = synthetic.separated(song, told)
+        once = np.zeros_like(song)
+        once[STORED_RATE : STORED_RATE // 2 * 3] = 0.1  # half a second, once
+        return stems | {"guitar": np.zeros_like(song), "piano": once}
+
+    synthetic.separating(monkeypatch, with_two_more)
+    song = library.draft(synthetic.TAGGED, synthetic.Told())
+    folder = library.draft_folder(song.id)
+    assert tuple(song.stems) == (*synthetic.STEMS, "piano")
+    assert not stem_file(folder, "guitar").exists()
+    assert set(analysis_in(folder).power) == {*synthetic.STEMS, "piano"}
+
+
 @pytest.mark.parametrize("name", ["notes.txt", "notes.mp3", "notes"])
 def test_what_macos_cannot_read_as_sound_is_no_song_and_leaves_no_draft(tmp_path, library, name):
     """A file of another kind, one named as a sound but none, a folder."""

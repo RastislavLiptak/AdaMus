@@ -25,6 +25,8 @@ from adamus.session_format import (
     Tick,
     read_json,
     read_jsonl,
+    read_log_line,
+    read_music_line,
 )
 from adamus.song_library import song_in
 
@@ -92,6 +94,22 @@ class SessionFolder:
         values = np.fromfile(path, dtype=np.float32)
         width = len(names) * len(METER)
         return names, values[: len(values) // width * width].reshape(-1, len(names), len(METER))
+
+    def music_moves(self) -> list[tuple[float, str, float]]:
+        """What the music did, as adamus.log says (session_format.MUSIC_LOG): when it was
+        written (time of day), what it did, and where in its song it was then (seconds); none
+        without the log."""
+        path = self.directory / c.FILE_LOG
+        if not path.is_file():
+            return []
+        moves = []
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            read = read_log_line(line)
+            music = None if read is None else read_music_line(read[1])
+            if read is not None and music is not None:
+                did, _, place = music
+                moves.append((read[0], did, place))
+        return moves
 
     def controlled_ticks(self) -> list[Tick]:
         """Valid steps: the steps that set a new f."""

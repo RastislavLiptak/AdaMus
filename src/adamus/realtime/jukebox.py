@@ -14,6 +14,11 @@ of those as long ago as each other (within TIE_BEATS) drawn at random. Where it 
 it must jump. So the whole song is heard, in an order that changes,
 before anything is heard again.
 
+Where it had to jump into what it had just heard, as at the end of the part where its only jump
+leads a few bars back, it does not go on for AHEAD_BEATS first: in "Black or White" (2026-12-02)
+those bars ran into that end again, and the music went round the same eight seconds until the
+session ended. It jumps on from there as soon as somewhere heard longer ago can be reached.
+
 Measured over an hour of each of the 150 songs of MUSDB18 (2026-11-30): every beat it plays is
 heard within twice the song's length, and before it is heard again the rest of the song has
 been, almost always; it jumps about twice a minute.
@@ -47,6 +52,7 @@ class Jukebox:
         self._recent = round(RECENT * len(part))
         self._run = self._draw_run()
         self._since_jump = 0
+        self._landed_new = True  # where it last jumped to (or began) was not heard lately
         self.first = int(part[0])
         self._hear(self.first)
 
@@ -58,7 +64,7 @@ class Jukebox:
             assert on is not None, "every beat of the part leads on"
             return self._went_on(on)
         if on is not None and (
-            self._since_jump < AHEAD_BEATS
+            (self._since_jump < AHEAD_BEATS and self._landed_new)
             or (self._since_jump < self._run and self._ago(on) > self._recent)
         ):
             return self._went_on(on)
@@ -66,8 +72,10 @@ class Jukebox:
         if on is not None and self._ago(on) >= ago.max():  # nowhere better to go
             return self._went_on(on)
         near = np.flatnonzero(ago >= ago.max() - TIE_BEATS)
+        chosen = int(self._rng.choice(near))
         self._since_jump, self._run = 0, self._draw_run()
-        return self._hear(places[int(self._rng.choice(near))])
+        self._landed_new = on is not None or bool(ago[chosen] > self._recent)
+        return self._hear(places[chosen])
 
     def _went_on(self, beat: int) -> int:
         self._since_jump += 1

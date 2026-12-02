@@ -10,7 +10,7 @@ import soundfile
 
 from adamus import constants as c
 from adamus.evaluation import metrics
-from adamus.session_format import METER, METER_HZ
+from adamus.session_format import METER, METER_HZ, MUSIC_LOG, log_time, song_place
 from adamus.stems import bed_of, gain_of
 from tests.support.handmade_session_folders import (
     event,
@@ -40,6 +40,59 @@ class TestDropouts:
     def test_none_when_the_music_never_ended_or_began(self, folder):
         assert metrics.dropouts(folder([], [event("MUSIC_START", 100.0)])) is None
         assert metrics.dropouts(folder([])) is None
+
+
+SONG_S = 100.0  # the length of the song of the tests of what of it was heard
+
+
+def heard(folder, moves, end=None, song=True):
+    """The share of a song of SONG_S heard, the music logging ``moves`` (time of day, what it
+    did, where in the song) and ending at ``end`` (time of day; never when None)."""
+    events = [event("MUSIC_START", moves[0][0] if moves else 100.0)]
+    session = folder([], events + ([event("MUSIC_END", end, dropouts=0)] if end else []))
+    if song:
+        (session.directory / c.SONG_DIR).mkdir()
+        kept = {"title": "Song", "artist": None, "duration_s": SONG_S, "loudness": [1.0],
+                "stems": {"bass": [1.0]}}  # fmt: skip
+        (session.directory / c.SONG_DIR / c.FILE_SONG).write_text(json.dumps(kept))
+    lines = [f"{log_time(100.0)} INFO adamus.realtime.session: the music begins"]
+    for t, kind, place in moves:
+        said = MUSIC_LOG % (kind, "rest", song_place(place))
+        lines.append(f"{log_time(t)} INFO adamus.realtime.session: {said}")
+    (session.directory / c.FILE_LOG).write_text("\n".join([*lines, "  a traceback goes on"]))
+    return metrics.song_heard(session)
+
+
+class TestSongHeard:
+    """How much of its song the music played, from where adamus.log says it was."""
+
+    def test_the_song_plays_on_from_where_it_began_until_the_music_ends(self, folder):
+        assert heard(folder, [(100.0, "start", 10.0)], end=130.0) == pytest.approx(0.3)
+
+    def test_after_a_jump_it_plays_on_from_where_it_jumped_to(self, folder):
+        moves = [(100.0, "start", 10.0), (105.0, "switch", 15.0), (110.0, "jump", 60.0)]
+        assert heard(folder, moves, end=120.0) == pytest.approx(0.2)  # 10-20 s and 60-70 s
+
+    def test_where_the_music_was_said_to_be_is_where_it_goes_on_from(self, folder):
+        moves = [(100.0, "start", 10.0), (102.0, "vocals", 13.0), (110.0, "jump", 60.0)]
+        assert heard(folder, moves, end=110.0) == pytest.approx(0.11)  # 10-21 s
+
+    def test_what_was_heard_again_counts_once(self, folder):
+        moves = [(100.0, "start", 10.0), (110.0, "jump", 15.0), (120.0, "jump", 12.0)]
+        assert heard(folder, moves, end=125.0) == pytest.approx(0.15)  # 10-20, 15-25, 12-17 s
+
+    def test_no_more_than_the_whole_song_is_heard(self, folder):
+        assert heard(folder, [(100.0, "start", 95.0)], end=110.0) == pytest.approx(0.05)
+        moves = [(100.0, "start", 0.0), (200.0, "jump", 0.0)]
+        assert heard(folder, moves, end=300.0) == pytest.approx(1.0)
+
+    def test_none_when_the_music_never_ended_or_said_nothing_or_had_no_song(self, folder):
+        assert heard(folder, [(100.0, "start", 10.0)]) is None
+        assert heard(folder, [], end=130.0) is None
+        assert heard(folder, [(100.0, "start", 10.0)], end=130.0, song=False) is None
+
+    def test_a_session_without_its_log_says_nothing_of_its_music(self, folder):
+        assert folder([]).music_moves() == []
 
 
 # The state the music is told, step by step (half a second each, from the start of the music):

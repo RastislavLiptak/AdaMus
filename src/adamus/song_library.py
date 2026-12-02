@@ -1,7 +1,7 @@
 """The library of songs a session can play, each a song in stems, which the music mixes.
 
 A song is added from a recording of it, as it is heard: a file whose sound macOS reads, a
-video's too. Its stems are separated from it (separation).
+video's too. Its stems are separated from it (separation), but for any silent all along.
 
 A song is a folder: the song as it is heard (AUDIO_FILE) and each of its stems in STEMS_DIR, as
 Apple Lossless (ALAC) files at STORED_RATE, which the app's player seeks in exactly and puts
@@ -37,7 +37,7 @@ from adamus import constants as c
 from adamus import separation
 from adamus.errors import AdamusError
 from adamus.separation import RATE, stems_of
-from adamus.song_analysis import ANALYSIS_RATE, Analysis, analyse, rest_of
+from adamus.song_analysis import ANALYSIS_RATE, Analysis, analyse, present_in, rest_of
 
 AUDIO_FILE = "song.m4a"
 STEMS_DIR = "stems"
@@ -217,9 +217,10 @@ class Added:
 
 def recording_of(path: Path, folder: Path, told: Told) -> Added:
     """The song of the recording at ``path`` stored in ``folder``, as it is heard and its stems
-    separated from it, all made quieter together where one would go past full scale (a stem may
-    be louder than the song where stems cancel); called as its tags say or by its file name,
-    with the picture they carry. ``told`` is told how it goes."""
+    separated from it but those silent all along (song_analysis.present_in), as the song's own
+    stems would have none of an instrument it has not; all made quieter together where one would
+    go past full scale (a stem may be louder than the song where stems cancel); called as its
+    tags say or by its file name, with the picture they carry. ``told`` is told how it goes."""
     told.step(READING)
     try:
         song = decode(path, STORED_RATE)
@@ -228,8 +229,10 @@ def recording_of(path: Path, folder: Path, told: Told) -> Added:
     if len(song) == 0:
         raise AdamusError(f"{path.name} is not a song: it holds no sound.")
     told.step(PREPARING)
-    stems = stems_of(song, told)
+    separated = stems_of(song, told)
     told.step(STORING)
+    mono = {name: stem.mean(axis=1) for name, stem in separated.items()}
+    stems = {name: separated[name] for name in present_in(song.mean(axis=1), mono, STORED_RATE)}
     loudest = max(np.abs(sound).max() for sound in [song, *stems.values()])
     scale = min(1.0, (1 - 1 / FULL_SCALE) / (loudest or 1.0))
     store(folder / AUDIO_FILE, song * scale)

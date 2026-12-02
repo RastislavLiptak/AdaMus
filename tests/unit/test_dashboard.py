@@ -88,7 +88,7 @@ DETAILS = {
         "Control Latency (Maximum)", "Interval Between Steps (Median)",
         "Interval Between Steps (95th Percentile)", "Music Response (Median)",
         "Music Response (95th Percentile)", "Music Response (Maximum)",
-        "Music Follows Control (Correlation)", "Music Tells States Apart (AUC)",
+        "Music Follows Control (Correlation)", "Music Tells States Apart (AUC)", "Song Heard",
         "Time to Music in Focus", "Time to Music at Rest", "Audio Dropouts",
     ],
     "Music Source": ["Title", "Artist", "Length"],
@@ -225,6 +225,7 @@ def test_the_music_facts_are_those_of_the_metrics(dashboard, played):
     following = metrics["music_following"]
     assert music["Music Follows Control (Correlation)"] == (following["r"], "decimal")
     assert music["Music Tells States Apart (AUC)"] == (following["auc"], "decimal")
+    assert music["Song Heard"] == (metrics["song_heard"], "percent")
     assert music["Audio Dropouts"] == (metrics["audio_dropouts"]["count"], "count")
 
 
@@ -408,7 +409,8 @@ def test_the_first_look_is_the_main_results(dashboard, played):
          ("Usable Signal", statistics.usable_share, "percent")],
         [("Music Response", metrics["music_response_s"]["median"], "duration"),
          ("Music Follows Control", metrics["music_following"]["r"], "decimal"),
-         ("Music Tells States Apart", metrics["music_following"]["auc"], "decimal")],
+         ("Music Tells States Apart", metrics["music_following"]["auc"], "decimal"),
+         ("Song Heard", metrics["song_heard"], "percent")],
     ]  # fmt: skip  # in a row the signal and its detection, in another the music
     every = [h for row in dashboard.highlights for h in row]
     captions = {h.title: h.caption for h in every}
@@ -420,7 +422,7 @@ def test_the_first_look_is_the_main_results(dashboard, played):
     kinds = {h.title: h.colour for h in every}
     assert kinds["Focus Detected"] == "orange" and kinds["Usable Signal"] == "teal"
     assert kinds["Rest Detected"] == "indigo"  # as the timeline draws them
-    music = ("Music Response", "Music Follows Control", "Music Tells States Apart")
+    music = ("Music Response", "Music Follows Control", "Music Tells States Apart", "Song Heard")
     assert {kinds[t] for t in music} == {"pink"}  # one kind
 
 
@@ -515,7 +517,8 @@ def test_the_main_results_say_what_they_mean_also_without_a_clean_step(played):
          "of the steps clean enough to use"],
         ["from a switch until every stem plays it, the median",
          "how its loudness rises and falls with focus, over 5 s",
-         "chance a step of focus sounds louder than one of rest"],
+         "chance a step of focus sounds louder than one of rest",
+         "of the song played at least once"],
     ]  # fmt: skip
 
 

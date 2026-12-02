@@ -86,3 +86,14 @@ def test_after_a_jump_it_goes_on_for_four_bars_at_least_before_jumping_again():
     chosen = [i for i in jumps if heard[i - 1] != count - 1]
     runs = [b - a for a, b in zip(jumps, jumps[1:], strict=False) if b in chosen]
     assert chosen and min(runs) >= AHEAD_BEATS
+
+
+def test_it_is_never_caught_going_round_the_bars_before_the_end_of_its_part():
+    """The part ends in a beat that leads only a few bars back, and the way on lies in those bars,
+    within AHEAD_BEATS of where it lands: it takes it, and does not go round them for ever."""
+    count = 4 * AHEAD_BEATS
+    back = count - 1 - AHEAD_BEATS // 2  # where the end leads, half of AHEAD_BEATS before it
+    way_on = back + AHEAD_BEATS // 4  # the way on: to the first beat
+    music = jukebox(count, [(count - 1, back), (way_on, 0)])
+    heard = walk(music, 10 * count)
+    assert set(heard[-2 * count :]) == set(range(count))  # the whole part, again and again

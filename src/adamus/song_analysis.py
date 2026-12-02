@@ -241,6 +241,19 @@ def k_weighted(mono: np.ndarray, rate: int) -> np.ndarray:
     return np.asarray(lfilter(*high_pass, lfilter(*shelf, mono)))
 
 
+def present_in(mixture: np.ndarray, stems: dict[str, np.ndarray], rate: int) -> list[str]:
+    """The names of ``stems`` (mono, at ``rate``) the song ``mixture`` (mono) has, in their
+    order: each heard somewhere in it, however briefly, its loudest stretch no more than
+    UNHEARD_DB under the loudest of the song. A stem silent all along, an instrument the song has
+    not, is left out. Of the songs of the library and those the sessions keep (2026-12-02), the
+    loudest stretch of a stem silent all along was 71 dB under the song at least; of any other,
+    23 dB at most, a guitar heard for 2 s among them."""
+    stretch = round(LEVEL_S * rate)
+    loudest = levels(mixture, stretch).max()
+    return [name for name, stem in stems.items()
+            if levels(stem, stretch).max() >= loudest - UNHEARD_DB]  # fmt: skip
+
+
 def quiet_runs(sounding: np.ndarray, least_s: float, stretch_s: float) -> list[tuple[int, int]]:
     """The runs of stretches of ``stretch_s`` not ``sounding`` at least ``least_s`` long, each
     [start, end)."""
