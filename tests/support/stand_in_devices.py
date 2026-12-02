@@ -13,9 +13,10 @@ from adamus.realtime.eeg_source import electrodes_of_headset
 from adamus.realtime.song_mixer import Decision
 from adamus.session_format import METER_HZ, MUSIC_STARTS, START, SWITCH
 from adamus.song_analysis import rest_of
-from adamus.stems import STEMS_FILE, gain_of
+from adamus.stems import gain_of
 from tests.support import stand_in_songs
 from tests.support.stand_in_songs import ARTIST, SONG, place_song
+from tests.support.synthetic_songs import STEMS
 
 MUSE_2 = 38  # BrainFlow board id
 REST = rest_of(stand_in_songs.analysis()).gains  # how the stand-in song plays at rest
@@ -193,7 +194,7 @@ class StandInMusic:
         rows = []
         for row in range(round(seconds * METER_HZ)):
             state = [s for at, s in self._switched if at <= row / METER_HZ][-1]
-            gains = [gain_of(name, state, REST) for name in STEMS_FILE]  # the stand-in song's
+            gains = [gain_of(name, state, REST) for name in STEMS]  # the stand-in song's
             rows.append([value for gain in gains for value in (-TONE * gain, TONE * gain, gain)])
         np.array(rows, dtype=np.float32).tofile(self.stems)
 

@@ -13,6 +13,7 @@ from adamus.errors import AdamusError
 from adamus.realtime import eeg_source, session
 from adamus.realtime.session import StopRequest
 from adamus.realtime.song_player import SongPlayer
+from adamus.separation import Downloading, obtained_weights
 from adamus.song_library import Library
 
 
@@ -46,6 +47,11 @@ class Machine:
                 failed = f"the training of the focus detector failed, see {log_file}"
                 raise AdamusError(failed) from problem
         return log_file
+
+    def obtain_separation_model(self, downloading: Downloading) -> Path:
+        """The weights of the model that separates a song into its stems, downloaded when they
+        are not here, ``downloading`` told how far the download is."""
+        return obtained_weights(downloading)
 
     def audio_output(self) -> str:
         """The output the system plays on now."""

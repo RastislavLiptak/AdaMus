@@ -1,8 +1,9 @@
 // The songs of the library, as its window works with them: read from the program a page at a
-// time, the one selected, deleted after a question; and the draft where a song is changed, in
-// the editor: of a Stems file or a multitrack folder added (which the program analyses, seconds
-// a song), which goes into the library once it is named, or of a song of the library, which it
-// then takes the place of. The form of a new session chooses its song here too: while it asks,
+// time, the one selected, deleted after a question; a song being added from a recording, which
+// the program separates into its stems and analyses while the window shows how it goes, until
+// it is cancelled or its draft is ready; and the draft where a song is changed, in the editor:
+// of a recording added, which goes into the library once it is named, or of a song of the
+// library, which it then takes the place of. The form of a new session chooses its song here too: while it asks,
 // the window chooses the song selected for it. One song plays at a time, wherever it is shown.
 import Foundation
 import Observation
@@ -13,8 +14,10 @@ final class LibraryModel {
     private(set) var songs: [Song] = []
     /// Why the songs could not be read, if they could not.
     private(set) var listProblem: String?
-    /// The name of the file being analysed, until its draft is ready.
-    private(set) var adding: String?
+    /// The song being added, until its draft is ready.
+    private(set) var adding: AddingSong?
+    /// A song cancelled, until the program has stopped adding it.
+    private var cancelling = false
     /// The song being changed in the editor.
     private(set) var draft: Draft?
     var selection: Song.ID?
@@ -25,6 +28,12 @@ final class LibraryModel {
     /// Takes the song chosen, while the form of a new session asks for one.
     var choose: ((Song.ID) -> Void)?
     let player = SoundPlayer()
+
+    /// A song being added: the name of its recording, and how it goes, as the program said last.
+    struct AddingSong: Equatable {
+        let file: String
+        var how: Adding
+    }
 
     /// A song being changed, and the song of the library it is a draft of; none of a file added.
     struct Draft: Identifiable {
@@ -37,9 +46,9 @@ final class LibraryModel {
         self.api = api
     }
 
-    /// No song is being analysed or changed: one song at a time.
+    /// No song is being added, cancelled or changed: one song at a time.
     var canAdd: Bool {
-        adding == nil && draft == nil
+        adding == nil && !cancelling && draft == nil
     }
 
     var selected: Song? {
@@ -57,14 +66,55 @@ final class LibraryModel {
         }
     }
 
-    /// Change the song in the Stems file or the multitrack folder at ``url``, which goes into the
-    /// library once it is named; what the program refused, an alert says why.
+    /// Add the song in the recording at ``url``, followed until the program has ended it: its
+    /// draft then goes into the library once it is named; why it could not be added, an alert
+    /// says. Cancelled meanwhile, it is followed until the program has stopped, and a draft it
+    /// made before it did is put aside. Followed no more, as the program does not answer, it is
+    /// stopped, and an alert says why.
     func add(_ url: URL) async {
-        adding = url.lastPathComponent
-        defer { adding = nil }
+        var how: Adding
         do {
-            draft = Draft(song: try await api.draft(ofFile: url.path(percentEncoded: false)), of: nil)
+            how = try await api.add(file: url.path(percentEncoded: false))
         } catch {
+            problem = error.localizedDescription
+            return
+        }
+        adding = AddingSong(file: url.lastPathComponent, how: how)
+        do {
+            while !how.ended {
+                try await Task.sleep(for: APIClient.lookAgain)
+                how = try await api.adding()
+                if adding != nil { adding?.how = how }
+            }
+        } catch {
+            adding = nil
+            cancelling = false
+            problem = error.localizedDescription
+            try? await api.cancelAdding()  // it may still answer that
+            return
+        }
+        if cancelling {
+            cancelling = false
+            if let made = how.draft { try? await api.discard(made.id) }  // one it ended just before
+            return
+        }
+        adding = nil
+        if let song = how.draft {
+            draft = Draft(song: song, of: nil)
+        } else {
+            problem = how.problem
+        }
+    }
+
+    /// Stop the song being added: nothing of it is kept. Another can be added once the program
+    /// has stopped it.
+    func cancelAdding() async {
+        adding = nil
+        cancelling = true
+        do {
+            try await api.cancelAdding()
+        } catch {
+            cancelling = false
             problem = error.localizedDescription
         }
     }

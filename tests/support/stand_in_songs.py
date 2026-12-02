@@ -14,9 +14,9 @@ import numpy as np
 from adamus import constants as c
 from adamus.song_analysis import Analysis, beat_powers
 from adamus.song_library import AUDIO_FILE, FILE_ANALYSIS, stem_file, store
-from adamus.stems import STEMS_FILE
 from tests.support import synthetic_songs
 from tests.support.project_paths import ROOT
+from tests.support.synthetic_songs import STEMS
 
 SONG = "Stand-in Song"
 ARTIST = "Nobody"  # of the song the stand-in music plays
@@ -36,9 +36,9 @@ def analysis() -> Analysis:
         beats=beats, jumps=[[len(beats) - 2, 0, 1]],
         pauses=[list(pause) for pause in synthetic_songs.pauses()],
         gaps=[list(pause) for pause in synthetic_songs.pauses()],  # it sings no words
-        unheard={name: [] for name in STEMS_FILE}, register=synthetic_songs.REGISTER,
+        unheard={name: [] for name in STEMS}, register=synthetic_songs.REGISTER,
         power={name: beat_powers(tracks[name], synthetic_songs.RATE, np.array(beats))
-               for name in STEMS_FILE},
+               for name in STEMS},
     )  # fmt: skip
 
 
@@ -61,7 +61,7 @@ def place_song(
         # louder slice by slice through each LOUDER_OVER, so that the app draws a track; each stem
         # a quarter as loud
         "loudness": loudness,
-        "stems": {name: [level / len(STEMS_FILE) for level in loudness] for name in STEMS_FILE},
+        "stems": {name: [level / len(STEMS) for level in loudness] for name in STEMS},
     }  # fmt: skip
     (folder / c.FILE_SONG).write_text(json.dumps(kept), encoding="utf-8")
     if pictured:

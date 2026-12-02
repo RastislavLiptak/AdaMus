@@ -22,7 +22,8 @@ pytestmark = pytest.mark.slow
 BUILD_S = 900  # the longest a build of the app may take, from nothing
 APP = "AdaMus.app"
 BUNDLE_ID = "local.adamus.AdaMus"
-FOR_THE_TESTS = b"ADAMUS_PROGRAM_ADDRESS"  # how the tests of the window give it their program
+# how the tests of the window give it their program, or the project folder of one they made
+FOR_THE_TESTS = (b"ADAMUS_PROGRAM_ADDRESS", b"ADAMUS_PROGRAM_FOLDER")
 
 
 def build(project):
@@ -58,7 +59,7 @@ def test_the_app_is_built_into_its_project_and_known_again_after_a_change(tmp_pa
     # ends the program at once, as the app answers for it
     assert info["NSBluetoothAlwaysUsageDescription"]
     built = (app / "Contents" / "MacOS" / "AdaMus").read_bytes()
-    assert built.find(FOR_THE_TESTS) == -1, "the app lets the tests of the window in"
+    assert all(built.find(said) == -1 for said in FOR_THE_TESTS), "the app lets the tests in"
 
     metrics = project / "src" / "ui" / "AdaMus" / "Metrics.swift"
     used = "static let summaryColumn: CGFloat = "

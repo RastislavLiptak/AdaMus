@@ -5,9 +5,10 @@ the program started (a header, or for a sound and a cover, which a player and an
 without a header, a query parameter), so that a program that was not given the token (of another
 user, or a web page in a browser) cannot delete sessions or start one.
 
-The songs of the library are shown, played and deleted through it too, and changed in drafts,
-which go into the library once named; a session keeps a copy of its song, which its overview
-shows and plays as it was then.
+The songs of the library are shown, played and deleted through it too: a song is added from a
+recording in the background while the app follows it, into a draft, which goes into the library
+once named, as a song of the library is changed in one; a session keeps a copy of its song, which
+its overview shows and plays as it was then.
 """
 
 import secrets
@@ -23,14 +24,15 @@ from adamus import constants as c
 from adamus.errors import AdamusError
 from adamus.evaluation.session_reader import load_session_folder
 from adamus.server.api_models import (
+    Adding,
     AudioOutputs,
     Dashboard,
     DraftKept,
-    DraftOfFile,
     Electrode,
     Excerpt,
     HeadModel,
     NewSessionForm,
+    Recording,
     RunState,
     SessionPage,
     SessionRename,
@@ -47,7 +49,8 @@ from adamus.server.excerpt import excerpt_of
 from adamus.server.new_session import NAME_HINT, NewSession
 from adamus.server.session_catalogue import SessionCatalogue
 from adamus.server.session_runner import SessionRunner
-from adamus.server.songs import page_of, song_view
+from adamus.server.song_adder import SongAdder
+from adamus.server.songs import adding_view, page_of, song_view
 from adamus.server.timeline import MUSIC, SessionTracks, session_tracks
 from adamus.session_format import is_session_name
 from adamus.song_library import AUDIO_FILE, Library, cover_in, stem_files
@@ -92,6 +95,7 @@ class Services:
     new_session: NewSession
     runner: SessionRunner
     library: Library
+    adder: SongAdder
     token: str = field(default_factory=secrets.token_urlsafe)
     tracks: TrackCache = field(default_factory=TrackCache)
 
@@ -134,6 +138,7 @@ def create_api() -> FastAPI:
     add_electrode_routes(api)
     add_new_session_routes(api)
     add_song_routes(api)
+    add_adding_routes(api)
     add_draft_routes(api)
     add_draft_file_routes(api)
     add_session_song_routes(api)
@@ -259,7 +264,10 @@ def add_change_routes(api: FastAPI) -> None:
     def delete(services: Using, session_id: str) -> None:
         refuse_if_running(services, session_id)
         services.tracks.forget()
-        services.catalogue.delete(session_id)
+        try:
+            services.catalogue.delete(session_id)
+        except OSError as problem:  # a folder the system will not let go of: said why
+            raise HTTPException(INVALID, str(problem)) from problem
 
 
 def add_electrode_routes(api: FastAPI) -> None:
@@ -356,7 +364,10 @@ def add_song_routes(api: FastAPI) -> None:
     @api.delete("/api/songs/{song_id}", status_code=NO_CONTENT)
     def delete_song(services: Using, song_id: str) -> None:
         song_folder(services, song_id)
-        services.library.delete(song_id)
+        try:
+            services.library.delete(song_id)
+        except OSError as problem:  # a folder the system will not let go of: said why
+            raise HTTPException(INVALID, str(problem)) from problem
 
     @api.get("/api/songs/{song_id}" + SOUND)
     def song_sound(services: Using, song_id: str) -> FileResponse:
@@ -374,16 +385,32 @@ def add_song_routes(api: FastAPI) -> None:
         return cover_of(song_folder(services, song_id))
 
 
-def add_draft_routes(api: FastAPI) -> None:
-    """Drafts, where a song is changed: of a file of this computer, which then goes into the
-    library, or of a song of the library, which it then takes the place of."""
+def add_adding_routes(api: FastAPI) -> None:
+    """A song added from a file of this computer, in the background, while the app follows how
+    it goes (song_adder): its draft then goes into the library."""
 
-    @api.post("/api/drafts")
-    def draft_of_file(services: Using, request: DraftOfFile) -> Song:
+    @api.post("/api/adding")
+    def add(services: Using, request: Recording) -> Adding:
         try:
-            return song_view(services.library.draft(Path(request.path)))
-        except (AdamusError, OSError) as problem:
-            raise HTTPException(INVALID, str(problem)) from problem
+            return adding_view(services.adder.start(Path(request.path)))
+        except AdamusError as problem:
+            raise HTTPException(CONFLICT, str(problem)) from problem
+
+    @api.get("/api/adding")
+    def adding(services: Using) -> Adding:
+        found = services.adder.adding()
+        if found is None:
+            raise HTTPException(NOT_FOUND, "no song is being added")
+        return adding_view(found)
+
+    @api.delete("/api/adding", status_code=NO_CONTENT)
+    def cancel_adding(services: Using) -> None:
+        services.adder.cancel()
+
+
+def add_draft_routes(api: FastAPI) -> None:
+    """Drafts, where a song is changed: of a song added (add_adding_routes), which then goes
+    into the library, or of a song of the library, which it then takes the place of."""
 
     @api.post("/api/songs/{song_id}/draft")
     def draft_of_song(services: Using, song_id: str) -> Song:

@@ -1,9 +1,8 @@
-"""song_library: Stems files and multitrack folders stored and analysed into drafts and kept in
-the library; described, copied, decoded and deleted."""
+"""song_library: recordings separated, stored and analysed into drafts and kept in the library;
+described, copied, decoded and deleted."""
 
 import json
 import shutil
-import subprocess
 import threading
 import unicodedata
 
@@ -17,13 +16,16 @@ from adamus import song_library
 from adamus.errors import AdamusError
 from adamus.song_analysis import ANALYSIS_RATE
 from adamus.song_library import (
+    ANALYSING,
     AUDIO_FILE,
     DRAFT_OF,
     FILE_ANALYSIS,
     FULL_SCALE,
     LOUDNESS_BARS,
-    MULTITRACK,
+    PREPARING,
+    READING,
     STORED_RATE,
+    STORING,
     TITLE_HINT,
     WRITING,
     Library,
@@ -37,7 +39,6 @@ from adamus.song_library import (
     store,
     write_whole,
 )
-from adamus.stems import STEMS_FILE
 from tests.support import synthetic_songs as synthetic
 from tests.support.project_paths import ROOT
 
@@ -45,13 +46,16 @@ TOLERANCE_S = 0.05  # how far a found beat or edge may lie from where it is
 THREADS = 8
 PNG = ROOT / "src/ui/AdaMus/Assets.xcassets/AppIcon.appiconset/icon_32x32.png"  # TAGGED carries
 STORED = 1 / 2**15  # how near a sound stored in 16 bits is to what it was
+ALIKE = 0.99  # how much a sound encoded again goes with what it was (correlation)
 
 
 @pytest.fixture(scope="module")
 def analysed(tmp_path_factory):
-    """A draft of the tagged Stems file. Analysing takes a second, so each test gets a copy."""
+    """A draft of the tagged recording. Analysing takes a second, so each test gets a copy."""
     root = tmp_path_factory.mktemp("songs")
-    draft = Library(root / "library").draft(synthetic.TAGGED)
+    with pytest.MonkeyPatch.context() as patch:
+        synthetic.separating(patch)
+        draft = Library(root / "library").draft(synthetic.TAGGED, synthetic.Told())
     return shutil.copytree(root / "library" / ".drafts" / draft.id, root / "analysed")
 
 
@@ -70,7 +74,7 @@ def list_of(library):
     return list(library.drafts.iterdir()) if library.drafts.is_dir() else []
 
 
-def kept(library, analysed, title="Synthetic Stems"):
+def kept(library, analysed, title=synthetic.TITLE):
     """A song of the library, the analysed draft called ``title``: its id."""
     return library.keep(drafted(library, analysed), title, None).id
 
@@ -85,7 +89,7 @@ def song_id(library, analysed):
     return kept(library, analysed)
 
 
-def test_a_draft_of_a_stems_file_stores_its_tracks_with_the_title_artist_and_picture_it_carries(
+def test_a_draft_of_a_recording_stores_it_and_its_stems_called_as_its_tags_say_with_their_picture(
     library, draft
 ):
     folder = library.draft_folder(draft)
@@ -93,15 +97,17 @@ def test_a_draft_of_a_stems_file_stores_its_tracks_with_the_title_artist_and_pic
     assert (song.title, song.artist) == (synthetic.TITLE, synthetic.ARTIST)
     assert song.duration_s == pytest.approx(synthetic.SECONDS, abs=0.01)
     assert song.cover is not None and song.cover.read_bytes() == PNG.read_bytes()
-    for track, path in enumerate(
-        [folder / AUDIO_FILE, *(stem_file(folder, n) for n in STEMS_FILE)]
-    ):
+    heard = decode(synthetic.TAGGED, STORED_RATE)
+    expected = {folder / AUDIO_FILE: heard} | {
+        stem_file(folder, name): stem
+        for name, stem in synthetic.separated(heard, synthetic.Told()).items()
+    }  # the song as it is heard, and its stems as the separation gave them
+    for path, sound in expected.items():
         kept = TinyTag.get(path)
         assert (kept.samplerate, kept.channels, kept.bitdepth) == (STORED_RATE, 2, 16)
-        stored = decode(path, STORED_RATE)
-        assert np.allclose(stored, decode(synthetic.TAGGED, STORED_RATE, track), atol=STORED)
+        assert np.allclose(decode(path, STORED_RATE), sound, atol=STORED)
     assert len(song.loudness) == LOUDNESS_BARS and max(song.loudness) == 1.0
-    assert tuple(song.stems) == STEMS_FILE  # in the order of the file
+    assert tuple(song.stems) == synthetic.STEMS  # in the order the separation gives them
     assert all(len(each) == LOUDNESS_BARS for each in song.stems.values())
     assert all(level < 1.0 for each in song.stems.values() for level in each if level is not None)
     unheard = analysis_in(folder).unheard  # none in a slice exactly where its analysis says
@@ -111,6 +117,62 @@ def test_a_draft_of_a_stems_file_stores_its_tracks_with_the_title_artist_and_pic
     silent = round(synthetic.SILENCE_S / synthetic.SECONDS * LOUDNESS_BARS) - 1
     assert max(song.loudness[:silent]) < 0.01 < min(song.loudness[silent + 2 : -silent - 2])
     assert library.songs() == []  # not in the library before it is kept
+
+
+def test_adding_a_song_tells_each_step_as_it_begins_and_the_windows_separated(monkeypatch, library):
+    synthetic.separating(monkeypatch)
+    told = synthetic.Told()
+    library.draft(synthetic.TAGGED, told)
+    assert told.steps == [READING, PREPARING, STORING, ANALYSING]
+    assert told.windows == [(done, synthetic.WINDOWS) for done in range(synthetic.WINDOWS + 1)]
+
+
+def test_what_is_told_stops_the_adding_and_leaves_no_draft(monkeypatch, library):
+    synthetic.separating(monkeypatch)
+
+    class StoppedError(Exception):
+        pass
+
+    class Stopping(synthetic.Told):
+        def separating(self, done: int, windows: int) -> None:
+            if done == 1:
+                raise StoppedError  # as a cancel stops it
+
+    with pytest.raises(StoppedError):
+        library.draft(synthetic.TAGGED, Stopping())
+    assert list_of(library) == []
+
+
+def test_the_separation_is_given_the_recording_as_it_is_heard(monkeypatch, library):
+    given = synthetic.separating(monkeypatch)
+    library.draft(synthetic.TAGGED, synthetic.Told())
+    assert len(given) == 1 and np.array_equal(given[0], decode(synthetic.TAGGED, STORED_RATE))
+
+
+def test_the_sound_of_a_video_is_separated(monkeypatch, library):
+    given = synthetic.separating(monkeypatch)
+    song = library.draft(synthetic.VIDEO, synthetic.Told())
+    heard = decode(synthetic.UNTAGGED, STORED_RATE)
+    assert song.duration_s == pytest.approx(synthetic.SECONDS, abs=0.05)
+    frames = min(len(given[0]), len(heard))
+    assert np.corrcoef(given[0][:frames, 0], heard[:frames, 0])[0, 1] > ALIKE
+
+
+def test_a_mono_recording_is_separated_as_stereo(monkeypatch, tmp_path, library):
+    given = synthetic.separating(monkeypatch)
+    mono = synthetic.stems_audio()["mixture"]
+    soundfile.write(tmp_path / "mono.wav", mono, synthetic.RATE)
+    library.draft(tmp_path / "mono.wav", synthetic.Told())
+    assert given[0].shape == (len(mono), 2)
+    assert np.allclose(given[0], np.stack([mono, mono], axis=1), atol=STORED)
+
+
+def test_a_recording_without_sound_is_no_song_and_is_not_separated(monkeypatch, tmp_path, library):
+    given = synthetic.separating(monkeypatch)
+    soundfile.write(tmp_path / "empty.wav", np.zeros((0, 2)), synthetic.RATE)
+    with pytest.raises(AdamusError, match="empty.wav is not a song: it holds no sound"):
+        library.draft(tmp_path / "empty.wav", synthetic.Told())
+    assert given == [] and list_of(library) == []
 
 
 def test_the_beats_where_the_song_sounds_and_the_pauses_of_its_vocals_are_found(analysed):
@@ -127,97 +189,57 @@ def test_the_beats_where_the_song_sounds_and_the_pauses_of_its_vocals_are_found(
         assert all(b <= start_s + TOLERANCE_S or a >= last_click for a, b in stretches)
 
 
-def test_a_stems_file_without_tags_is_called_by_its_name_and_has_no_picture(tmp_path, library):
-    named = shutil.copyfile(synthetic.UNTAGGED, tmp_path / "My Song v1.0.stem.mp4")
-    song = library.draft(named)
+def test_a_recording_without_tags_is_called_by_its_name_and_has_no_picture(
+    monkeypatch, tmp_path, library
+):
+    synthetic.separating(monkeypatch)
+    named = shutil.copyfile(synthetic.UNTAGGED, tmp_path / "My Song v1.0.m4a")
+    song = library.draft(named, synthetic.Told())
     assert (song.title, song.artist, song.cover) == ("My Song v1.0", None, None)
 
 
-def test_a_song_of_one_track_is_refused_and_leaves_no_draft(tmp_path, library):
-    wav = tmp_path / "song.wav"
-    soundfile.write(wav, synthetic.stems_audio()["mixture"], synthetic.RATE)
-    m4a = tmp_path / "song.m4a"
-    command = ["afconvert", "-f", "m4af", "-d", "aac", str(wav), str(m4a)]
-    subprocess.run(command, check=True, capture_output=True)
-    with pytest.raises(AdamusError, match="song.m4a is not a song: a song is added from a Stems"):
-        library.draft(m4a)
-    text = tmp_path / "notes.stem.mp4"
-    text.write_text("not a song")
-    with pytest.raises(AdamusError, match="notes.stem.mp4 is not a song"):
-        library.draft(text)
-    assert list_of(library) == [] and library.songs() == []
-
-
-def test_a_multitrack_folder_is_a_song_of_its_stems_each_the_sum_of_its_instruments(
-    tmp_path, library
+def test_a_recording_and_its_stems_past_full_scale_are_made_quieter_together(
+    monkeypatch, tmp_path, library
 ):
+    """Stems may be louder than their song where they cancel."""
     made = synthetic.stems_audio()
-    scale = STORED_RATE / synthetic.RATE
-    assert scale == 1  # the synthetic song is made at the rate songs are stored at
-    parts = {"vocals": [made["vocals"]], "piano": [made["other"] / 2, made["other"] / 2],
-             "drums": [made["drums"]], "bass": [made["bass"]]}  # fmt: skip
-    song = library.draft(synthetic.multitrack(tmp_path / "song", parts))
+    loudest = np.abs(made["mixture"]).max()
+    stereo = {name: np.stack([sound, sound], axis=1) / loudest for name, sound in made.items()}
+    recording = tmp_path / "Loud Song.wav"
+    soundfile.write(recording, stereo["mixture"], STORED_RATE)  # at full scale
+    louder = 1.5
+    stems = {name: stereo[name] for name in synthetic.STEMS}
+    stems |= {"piano": louder * stereo["mixture"], "guitar": -louder * stereo["mixture"]}
+    synthetic.separating(monkeypatch, lambda song, told: stems)
+    song = library.draft(recording, synthetic.Told())
     folder = library.draft_folder(song.id)
-    assert (song.title, song.artist, song.cover) == ("Multitrack", "Band", None)
-    assert tuple(song.stems) == ("vocals", "piano", "drums", "bass")  # as data.json lists them
+    whole = decode(folder / AUDIO_FILE, STORED_RATE)
     piano = decode(stem_file(folder, "piano"), STORED_RATE)
-    assert np.allclose(piano[:, 0], made["other"], atol=2 * STORED)  # its instruments together
-    whole = decode(folder / AUDIO_FILE, STORED_RATE)
-    assert np.allclose(whole[:, 0], made["mixture"], atol=8 * STORED)  # its stems together
-    assert analysis_in(folder).beats
+    assert np.abs(piano).max() == pytest.approx(1.0, abs=4 * STORED)  # as loud as it can be
+    assert whole == pytest.approx(stereo["mixture"] / louder, abs=4 * STORED)  # as much quieter
 
 
-def test_a_multitrack_louder_than_full_scale_is_made_quieter_as_a_whole(tmp_path, library):
-    """Each stem within full scale, as its files hold it, but past it together."""
-    made = synthetic.stems_audio()["mixture"]
-    part = made / np.abs(made).max()  # each at full scale
-    song = library.draft(synthetic.multitrack(tmp_path / "loud", {"bass": [part], "other": [part]}))
-    folder = library.draft_folder(song.id)
-    whole = decode(folder / AUDIO_FILE, STORED_RATE)
-    bass = decode(stem_file(folder, "bass"), STORED_RATE)
-    assert np.abs(whole).max() == pytest.approx(1.0, abs=4 * STORED)  # as loud as it can be
-    assert bass[:, 0] == pytest.approx(part / 2, abs=4 * STORED)  # each stem as much quieter
-
-
-def test_stems_louder_than_their_song_where_they_cancel_are_not_cut(tmp_path, library):
-    made = synthetic.stems_audio()["mixture"]
-    part = made / np.abs(made).max()  # at full scale, and the other its opposite: a silent song
-    drums = [synthetic.stems_audio()["drums"]]
-    stems = {"bass": [part], "other": [-0.9 * part], "drums": drums}
-    song = library.draft(synthetic.multitrack(tmp_path / "cancel", stems))
-    bass = decode(stem_file(library.draft_folder(song.id), "bass"), STORED_RATE)
-    assert bass[:, 0] == pytest.approx(part, abs=4 * STORED)  # whole, not clipped
-
-
-def test_a_multitrack_folder_without_the_sounds_of_its_stems_says_so(tmp_path, library):
-    """As MoisesDB unpacked only in part leaves it: its data.json, no sounds."""
-    folder = tmp_path / "song"
-    folder.mkdir()
-    track = {"id": "x", "extension": "wav"}
-    (folder / MULTITRACK).write_text(
-        json.dumps({"song": "A", "stems": [{"stemName": "bass", "tracks": [track]}]})
-    )
-    with pytest.raises(AdamusError, match="song: the sounds of its stems are not in the folder"):
-        library.draft(folder)
-
-
-@pytest.mark.parametrize("text", ["{", "{}", '{"song": "A", "stems": []}'])
-def test_a_multitrack_folder_whose_data_cannot_be_read_is_refused(tmp_path, library, text):
-    (tmp_path / "bad").mkdir()
-    (tmp_path / "bad" / MULTITRACK).write_text(text)
-    with pytest.raises(AdamusError, match=f"bad: its {MULTITRACK}"):
-        library.draft(tmp_path / "bad")
-    assert list_of(library) == []
+@pytest.mark.parametrize("name", ["notes.txt", "notes.mp3", "notes"])
+def test_what_macos_cannot_read_as_sound_is_no_song_and_leaves_no_draft(tmp_path, library, name):
+    """A file of another kind, one named as a sound but none, a folder."""
+    path = tmp_path / name
+    if path.suffix:
+        path.write_text("not a song")
+    else:
+        path.mkdir()
+    with pytest.raises(AdamusError, match=f"{name} is not a song: a song is added from a record"):
+        library.draft(path, synthetic.Told())
+    assert list_of(library) == [] and library.songs() == []
 
 
 def test_the_stems_of_a_song_come_at_the_rate_asked_as_long_as_each_other(library, song_id):
     rate = 48000
     stems = stems_in(library.folder(song_id), rate)
-    assert tuple(stems) == STEMS_FILE
+    assert tuple(stems) == synthetic.STEMS
     assert {stem.shape for stem in stems.values()} == {(round(synthetic.SECONDS * rate), 2)}
     assert all(stem.dtype == np.int16 for stem in stems.values())
     made = synthetic.stems_audio()
-    for name in STEMS_FILE:  # each as loud as it was made (AAC rings where a tone changes)
+    for name in synthetic.STEMS:  # each as loud as it was made
         level = np.sqrt(np.mean((stems[name][:, 0] / FULL_SCALE) ** 2))
         assert level == pytest.approx(np.sqrt(np.mean(made[name] ** 2)), rel=0.1)
     singing = np.abs(stems["vocals"][round(1.5 * rate) : round(2.5 * rate)]).max()
@@ -364,8 +386,8 @@ def test_an_analysis_that_cannot_be_read_says_which(library, song_id):
 
 
 def test_a_file_that_is_not_there_is_said_to_be_missing(tmp_path):
-    with pytest.raises(AdamusError, match="gone.stem.mp4 is missing"):
-        decode(tmp_path / "gone.stem.mp4", 48000)
+    with pytest.raises(AdamusError, match="gone.m4a is missing"):
+        decode(tmp_path / "gone.m4a", 48000)
 
 
 def test_a_stem_is_kept_as_nothing_in_the_slices_whose_middle_its_analysis_does_not_hear():

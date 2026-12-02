@@ -16,7 +16,7 @@ struct SongView: View {
         let (sound, cover) = library.api.song(song)
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.Spacing.page) {
-                HStack(alignment: .bottom, spacing: Metrics.Spacing.page) {
+                HStack(spacing: Metrics.Spacing.page) {  // what it is, by the middle of its cover
                     Cover(picture: cover, side: Metrics.SongPage.cover)
                         .shadow(radius: Metrics.Sound.coverShadow, y: Metrics.Spacing.line)
                     VStack(alignment: .leading, spacing: Metrics.Spacing.tight) {

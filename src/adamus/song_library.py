@@ -1,25 +1,22 @@
 """The library of songs a session can play, each a song in stems, which the music mixes.
 
-A song is added from a Stems file (.stem.mp4), as songs are sold to DJs and as MUSDB18 holds
-them: an MP4 file whose first track is the song as it is heard and whose next four are its
-drums, its bass, its other instruments and its vocals (STEMS_FILE); or from a folder of
-multitracks as MoisesDB holds them: a data.json naming the song, its artist and its stems, and a
-folder for each stem with the sound files of its instruments, which together are the stem, as
-the stems together are the song (multitrack_of).
+A song is added from a recording of it, as it is heard: a file whose sound macOS reads, a
+video's too. Its stems are separated from it (separation).
 
 A song is a folder: the song as it is heard (AUDIO_FILE) and each of its stems in STEMS_DIR, as
-Apple Lossless (ALAC) files at STORED_RATE, whatever it was added from, which the app's player
-seeks in exactly and puts together; song.json (what the song is called, how long it is, and how
-loud it and each of its stems are along it, nothing where a stem is not heard, the stems in their
-order); analysis.json (song_analysis.Analysis: what is found in its sound, which the music
-follows) and the picture the file carries, if any. The library is a folder of songs; a session
+Apple Lossless (ALAC) files at STORED_RATE, which the app's player seeks in exactly and puts
+together; song.json (what the song is called, how long it is, and how loud it and each of its
+stems are along it, nothing where a stem is not heard, the stems in their order); analysis.json
+(song_analysis.Analysis: what is found in its sound, which the music follows) and the picture
+the recording carries, if any. The library is a folder of songs; a session
 keeps a copy of the song it played, as the library had it then.
 
-A song is changed in a draft: a file is analysed into one, a song of the library is copied into
-one; it goes into the library, called as its owner says, with the picture they chose, in place
-of the song it was copied from. The drafts are put aside as the library is opened: one the app
-left behind is never finished. The server changes the library from several threads, so a change
-is made under a lock, and a file is written whole or not at all.
+A song is changed in a draft: a recording is separated and analysed into one, a song of the
+library is copied into one; it goes into the library, called as its owner says, with the
+picture they chose, in place of the song it was copied from. The drafts are put aside as the
+library is opened: one the app left behind is never finished. The server changes the library
+from several threads, so a change is made under a lock, and a file is written whole or not at
+all.
 """
 
 import json
@@ -30,30 +27,25 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 import numpy as np
 import soundfile
 from tinytag import TinyTag, TinyTagException
 
 from adamus import constants as c
+from adamus import separation
 from adamus.errors import AdamusError
+from adamus.separation import RATE, stems_of
 from adamus.song_analysis import ANALYSIS_RATE, Analysis, analyse, rest_of
-from adamus.stems import STEMS_FILE
 
-STEMS_SUFFIX = ".stem.mp4"
-MULTITRACK = "data.json"  # in the folder of a multitrack, as MoisesDB holds songs
 AUDIO_FILE = "song.m4a"
 STEMS_DIR = "stems"
 SOUND_SUFFIX = ".m4a"
-STORED_RATE = 44100  # Hz: as songs are sold, and as MUSDB18 and MoisesDB hold them
+STORED_RATE = RATE  # Hz: as the separation takes songs, and as they are sold
 STORED_FORMAT, STORED_SAMPLES = "alac", "PCM_16"  # 16-bit, as the sounds are decoded
 FILE_ANALYSIS = "analysis.json"
-SOURCES_HINT = (
-    "a song is added from a Stems file (.stem.mp4), which holds the song and then its drums, "
-    "bass, other instruments and vocals, each a track of its own; or from a folder of "
-    "multitracks with a data.json, as MoisesDB holds songs"
-)
+RECORDING_HINT = "a song is added from a recording of it, a file whose sound macOS reads"
 COVER_SUFFIXES = {"image/jpeg": ".jpg", "image/png": ".png"}  # of a picture the tags carry
 PICTURE_SUFFIXES = {".jpg": ".jpg", ".jpeg": ".jpg", ".png": ".png"}  # of a picture chosen
 CHANNELS = 2  # a song is decoded to stereo, and played so
@@ -67,6 +59,20 @@ WRITING = ".writing"  # after the name of a file while it is written
 DRAFTS = ".drafts"  # in the library: hidden, and never taken for a song
 DRAFT_OF = "draft_of"  # in the song.json of a draft: the song it was copied from, if any
 TITLE_HINT = "A song has a title."
+# The steps of adding a song from a recording, as the app says them while it waits: still going,
+# as macOS writes it.
+READING = "Reading the recording…"
+PREPARING = "Preparing the separation model…"
+SEPARATING = "Separating the stems…"
+STORING = "Storing the stems…"
+ANALYSING = "Analysing the song…"
+
+
+class Told(separation.Told, Protocol):
+    """What is told how adding a song goes: each step as it begins, and how far the separation
+    is (separation.Told). What it raises stops the adding."""
+
+    def step(self, step: str) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -81,22 +87,20 @@ class Song:
     cover: Path | None
 
 
-def decode(
-    path: Path, rate: int, track: int = 0, dtype: Literal["float32", "int16"] = "float32"
-) -> np.ndarray:
-    """The track ``track`` of a sound file [frames x 2] at ``rate``, in 16-bit samples read as
-    ``dtype``: macOS decodes it."""
+def decode(path: Path, rate: int, dtype: Literal["float32", "int16"] = "float32") -> np.ndarray:
+    """A sound file, or the sound of a video, [frames x 2] at ``rate``, in 16-bit samples read
+    as ``dtype``: macOS decodes it."""
     if not path.is_file():
         raise AdamusError(f"{path.name} is missing")
     with tempfile.TemporaryDirectory() as folder:
         wav = Path(folder) / PLAIN
         command = [
-            "afconvert", "-f", "WAVE", "-d", f"LEI16@{rate}", "-c", str(CHANNELS),
-            "--read-track", str(track), str(path), str(wav),
+            "afconvert", "-f", "WAVE", "-d", f"LEI16@{rate}", "-c", str(CHANNELS), str(path),
+            str(wav),
         ]  # fmt: skip
         done = subprocess.run(command, capture_output=True, text=True, check=False)
         if done.returncode != 0:
-            raise AdamusError(f"{path.name}: macOS cannot read track {track + 1} of it as sound")
+            raise AdamusError(f"{path.name}: macOS cannot read it as sound")
         audio, _ = soundfile.read(wav, dtype=dtype, always_2d=True)
     return audio
 
@@ -127,12 +131,6 @@ def stems_in(folder: Path, rate: int) -> dict[str, np.ndarray]:
     ``rate`` in 16-bit integers: half the memory of floats, for the minutes they last."""
     files = stem_files(folder)
     return dict(zip(files, decoded(list(files.values()), rate, "int16"), strict=True))
-
-
-def name_of(path: Path) -> str:
-    """What a song file is called, without what tells its kind: ".stem.mp4", or its suffix."""
-    name = path.name
-    return name[: -len(STEMS_SUFFIX)] if name.lower().endswith(STEMS_SUFFIX) else path.stem
 
 
 def loudness(
@@ -217,66 +215,32 @@ class Added:
     stems: tuple[str, ...]
 
 
-def stems_file_of(path: Path, folder: Path) -> Added:
-    """The song of the Stems file at ``path`` stored in ``folder``: its tracks, and the picture
-    its tags carry."""
+def recording_of(path: Path, folder: Path, told: Told) -> Added:
+    """The song of the recording at ``path`` stored in ``folder``, as it is heard and its stems
+    separated from it, all made quieter together where one would go past full scale (a stem may
+    be louder than the song where stems cancel); called as its tags say or by its file name,
+    with the picture they carry. ``told`` is told how it goes."""
+    told.step(READING)
     try:
-        sounds = [decode(path, STORED_RATE, track) for track in range(1 + len(STEMS_FILE))]
+        song = decode(path, STORED_RATE)
     except AdamusError as problem:
-        raise AdamusError(f"{path.name} is not a song: {SOURCES_HINT}.") from problem
-    frames = min(len(sound) for sound in sounds)
-    store(folder / AUDIO_FILE, sounds[0][:frames])
-    for name, sound in zip(STEMS_FILE, sounds[1:], strict=True):
-        store(stem_file(folder, name), sound[:frames])
-    tags = tags_of(path)
-    picture = None if tags is None else tags.images.any
-    if picture is not None and picture.mime_type in COVER_SUFFIXES:
-        (folder / (c.FILE_COVER + COVER_SUFFIXES[picture.mime_type])).write_bytes(picture.data)
-    return Added(title=(tags and tags.title) or name_of(path),
-                 artist=(tags and tags.artist) or None, stems=STEMS_FILE)  # fmt: skip
-
-
-def multitrack_of(path: Path, folder: Path) -> Added:
-    """The song of the multitrack folder at ``path`` stored in ``folder``: each stem the sum of
-    the sound files of its instruments, wherever data.json lists them, the song the sum of its
-    stems, all made quieter together where the song or a stem would go past full scale, so that
-    it is as it was mixed."""
-    try:
-        told = json.loads((path / MULTITRACK).read_text(encoding="utf-8"))
-        parts: dict[str, list[Path]] = {}  # a stem may be listed more than once: all of it
-        for stem in told["stems"]:
-            name = stem["stemName"]
-            files = [
-                path / name / f"{track['id']}.{track['extension']}" for track in stem["tracks"]
-            ]
-            parts.setdefault(name, []).extend(files)
-        title, artist = str(told["song"]), told.get("artist") or None
-    except (OSError, ValueError, KeyError, TypeError) as problem:
-        raise AdamusError(f"{path.name}: its {MULTITRACK} cannot be read: {problem}") from problem
-    if not parts or any(not files for files in parts.values()):
-        raise AdamusError(f"{path.name}: its {MULTITRACK} names no sound of a stem")
-    if not all(file.is_file() for files in parts.values() for file in files):
-        raise AdamusError(
-            f"{path.name}: the sounds of its stems are not in the folder, only its {MULTITRACK}"
-        )
-    stems = {name: sum_of(files) for name, files in parts.items()}
-    frames = max(len(stem) for stem in stems.values())
-    stems = {name: np.pad(stem, ((0, frames - len(stem)), (0, 0))) for name, stem in stems.items()}
-    song = np.sum(list(stems.values()), axis=0)
-    loudest = max(np.abs(sound).max() for sound in [song, *stems.values()])  # stems may cancel
+        raise AdamusError(f"{path.name} is not a song: {RECORDING_HINT}.") from problem
+    if len(song) == 0:
+        raise AdamusError(f"{path.name} is not a song: it holds no sound.")
+    told.step(PREPARING)
+    stems = stems_of(song, told)
+    told.step(STORING)
+    loudest = max(np.abs(sound).max() for sound in [song, *stems.values()])
     scale = min(1.0, (1 - 1 / FULL_SCALE) / (loudest or 1.0))
     store(folder / AUDIO_FILE, song * scale)
     for name, stem in stems.items():
         store(stem_file(folder, name), stem * scale)
-    return Added(title=title, artist=artist, stems=tuple(stems))
-
-
-def sum_of(files: list[Path]) -> np.ndarray:
-    """The sound files ``files`` played together [frames x 2] at STORED_RATE, as long as the
-    longest of them."""
-    sounds = [decode(file, STORED_RATE) for file in files]
-    frames = max(len(sound) for sound in sounds)
-    return np.sum([np.pad(sound, ((0, frames - len(sound)), (0, 0))) for sound in sounds], axis=0)
+    tags = tags_of(path)
+    picture = None if tags is None else tags.images.any
+    if picture is not None and picture.mime_type in COVER_SUFFIXES:
+        (folder / (c.FILE_COVER + COVER_SUFFIXES[picture.mime_type])).write_bytes(picture.data)
+    return Added(title=(tags and tags.title) or path.stem,
+                 artist=(tags and tags.artist) or None, stems=tuple(stems))  # fmt: skip
 
 
 def store(path: Path, sound: np.ndarray) -> None:
@@ -319,16 +283,15 @@ class Library:
     def song(self, song_id: str) -> Song:
         return song_in(self.folder(song_id))
 
-    def draft(self, path: Path) -> Song:
-        """A draft of the song in the Stems file or the multitrack folder at ``path``, its
-        sounds stored and analysed. It is called as it says, or by its file name."""
+    def draft(self, path: Path, told: Told) -> Song:
+        """A draft of the song in the recording at ``path``, its sounds stored and analysed;
+        ``told`` is told how it goes."""
         path = Path(path)
         self.drafts.mkdir(parents=True, exist_ok=True)
         folder = Path(tempfile.mkdtemp(dir=self.drafts))
         try:
-            added = (multitrack_of if (path / MULTITRACK).is_file() else stems_file_of)(
-                path, folder
-            )
+            added = recording_of(path, folder, told)
+            told.step(ANALYSING)
             files = [folder / AUDIO_FILE] + [stem_file(folder, name) for name in added.stems]
             mixture, *each = (sound.mean(axis=1) for sound in decoded(files, ANALYSIS_RATE))
             mono = dict(zip(added.stems, each, strict=True))

@@ -33,7 +33,7 @@ The sessions are stored in `sessions/`; what the program trains itself is in `mo
 
 | | |
 |---|---|
-| Computer | A Mac with macOS 26 or later. |
+| Computer | A Mac with Apple silicon and macOS 26 or later. |
 | Python | 3.12 |
 | Tools | Xcode 26 or later, to build the app. |
 | Internet | To download what the program sets up, the first time it needs it. |

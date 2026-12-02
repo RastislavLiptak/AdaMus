@@ -311,6 +311,22 @@ struct PlaybackTests {
         #expect(!model.playing)
     }
 
+    @Test func aSoundPlayedToItsEndLeavesThePlayheadThereAndPlaysAgainFromItsStart() async throws {
+        let seconds = 0.3
+        let audio = AudioTrack(
+            id: "sound", title: "Sound", caption: nil, startS: 0, durationS: seconds, rateHz: 1, buckets: 1, level: [])
+        let timeline = Timeline(
+            startS: 0, endS: seconds, groups: [TrackGroup(title: "Music", colour: .pink, tracks: [.audio(audio)])],
+            legend: [], consoles: [])
+        let sound = try silence(seconds: seconds)
+        let model = TimelineModel(timeline: timeline) { _ in sound }
+        defer { model.stop() }
+        model.togglePlayback()
+        try await StubProgram.until("it has played to its end") { !model.playing && model.playhead == seconds }
+        model.togglePlayback()
+        #expect(model.playing, "Play plays it again")
+    }
+
     /// The music of a session of 200 s, from its start, its plots 600 points wide: 60 s in view,
     /// 10 points a second. Its sound is never there: the player finds so only once the test waits.
     private func playable() -> TimelineModel {

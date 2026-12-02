@@ -1,4 +1,4 @@
-"""preflight.checks: the three checks run when the program starts, as the app is told them."""
+"""preflight.checks: the checks run when the program starts, as the app is told them."""
 
 import json
 
@@ -8,8 +8,11 @@ from adamus import constants as c
 from adamus.activity_log import ActivityLog
 from adamus.config import write_yaml
 from adamus.preflight import checks
-from adamus.preflight.checks import FAILED, PASSED, PENDING, RUNNING, SKIPPED, Preflight
+from adamus.preflight.checks import FAILED, MEGABYTE, PASSED, PENDING, RUNNING, SKIPPED, Preflight
 from tests.support.project_paths import PROJECT_MODEL
+from tests.support.stand_in_machine import SEPARATION_WEIGHTS
+
+CHECKS = ["Configuration", "Storage", "Focus detector", "Separation model"]  # in their order
 
 
 def people():
@@ -35,6 +38,7 @@ class TestAllPass:
             "Configuration": (PASSED, "config.yaml, 9 protocol blocks"),
             "Storage": (PASSED, "sessions/ writable"),
             "Focus detector": (PASSED, f"{c.FOCUS_MODEL_PATH}, {people()} people"),
+            "Separation model": (PASSED, SEPARATION_WEIGHTS),
         }
         assert fixes(program) == {}
 
@@ -43,6 +47,7 @@ class TestAllPass:
         entries = program.logged("PREFLIGHT")
         assert [(e["check"], e["result"]) for e in entries] == [
             ("Configuration", "passed"), ("Storage", "passed"), ("Focus detector", "passed"),
+            ("Separation model", "passed"),
         ]  # fmt: skip
         assert all(e["duration"] >= 0 and "detail" in e and e["t"] > 0 for e in entries)
 
@@ -120,6 +125,7 @@ class TestRequiredChecks:
         rows = told(program)
         assert rows["Storage"][0] == FAILED
         assert rows["Focus detector"][0] == PASSED  # it does not need the storage
+        assert rows["Separation model"][0] == PASSED  # nor does the model, kept elsewhere
 
     def test_storage_may_lie_on_any_path(self, program, tmp_path):
         spaced = tmp_path / "my folder; 2026"
@@ -131,7 +137,7 @@ class TestRequiredChecks:
 
 def test_remedies_exist_for_every_check():
     assert sorted(checks.HOW_TO_FIX) == sorted(
-        [checks.CONFIGURATION, checks.STORAGE, checks.FOCUS_DETECTOR]
+        [checks.CONFIGURATION, checks.STORAGE, checks.FOCUS_DETECTOR, checks.SEPARATION_MODEL]
     )
 
 
@@ -160,11 +166,11 @@ class TestWhatTheOperatorSees:
         return shown
 
     def test_the_whole_list_is_shown_before_the_first_check_runs(self, shown):
-        assert len(shown.lists[0]) == 3
+        assert len(shown.lists[0]) == len(CHECKS)
         assert {status for _, status, _ in shown.lists[0]} == {PENDING}
 
     def test_every_check_is_shown_running_and_then_with_its_result(self, shown):
-        for position, name in enumerate(["Configuration", "Storage", "Focus detector"]):
+        for position, name in enumerate(CHECKS):
             states = [checklist[position][:2] for checklist in shown.lists]
             first_running = states.index((name, RUNNING))
             assert states[first_running + 1] == (name, PASSED)
@@ -191,6 +197,17 @@ class TestWhatTheOperatorSees:
         setattr(program.machine, method, watched)
         assert run_preflight(program, shown) is True
         return seen
+
+    def test_a_separation_model_missing_is_downloaded_saying_how_far(self, program):
+        program.machine.separation_download = 5 * MEGABYTE
+        shown = Shown()
+        assert run_preflight(program, shown) is True
+        said = [detail for checklist in shown.lists for name, status, detail in checklist
+                if name == "Separation model" and status == RUNNING]  # fmt: skip
+        percents = [f"downloading 5 MB: {percent} %" for percent in (0, 25, 50, 75, 100)]
+        assert said == ["", *percents]  # nothing before the download begins
+        downloaded = ("Separation model", PASSED, f"downloaded: {SEPARATION_WEIGHTS}")
+        assert shown.lists[-1][-1] == downloaded
 
     def test_a_training_is_announced_before_it_runs(self, program):
         (program.folder / c.FOCUS_MODEL_PATH).unlink()

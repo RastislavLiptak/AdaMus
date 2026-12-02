@@ -22,7 +22,9 @@ enum Metrics {
     static let sheetWidth: CGFloat = 480
     static let songInForm: CGFloat = 220  // the widest the song of a new session goes, beside its title
     static let library = CGSize(width: 960, height: 600)  // the window, when it first opens
-    static let songEditor: CGFloat = 560
+    // the sheet where a song is added, then named, or changed: its cover, title and artist, each on
+    // a row of its own
+    static let songSheet: CGFloat = 400
     static let markedPartSheet = CGSize(width: 640, height: 560)
     static let checklistWidth: CGFloat = 560
     static let lastWords = CGSize(width: 640, height: 240)  // what a program that ended printed
@@ -117,6 +119,7 @@ enum Metrics {
         static let near: Float = 0.12  // rad from facing, where the text of the chosen comes
         static let settled: Float = 0.002  // rad, and as little speed: it has stopped
         static let fade: Float = 0.12  // s, a point lights up under the pointer, and dims again
+        static let litSettled: Float = 0.002  // of how lit a point is, too little to see: it has eased
 
         static let dot: Float = 0.004  // m, the radius of a point on the skin
         static let popoverDot: Float = 0.0065  // larger, as the head in the popover is smaller

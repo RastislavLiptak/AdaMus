@@ -8,20 +8,24 @@ each on tones of its own (A_HZ, B_HZ), so that the song can jump from one A or B
 other; its vocals sing a high tone in phrases of PHRASE_S, each followed by a pause of PAUSE_S.
 Its mixture is the four added up.
 
-The Stems files in STEMS_DIR hold this song, made once from ``stems_audio`` (mono AAC): macOS
-reads such a file track by track but cannot write one, so they were written with PyAV, and the
-tags and the picture of TAGGED with mutagen, neither of them a dependency of the project.
-TAGGED is called TITLE, by ARTIST, and carries a PNG picture; UNTAGGED carries no tags at all.
+The recordings in SONGS_DIR hold this song, made once from ``stems_audio`` (AAC, as a song is
+downloaded) by afconvert, the tags and the picture of TAGGED written with mutagen, which is no
+dependency of the project. TAGGED is called TITLE, by ARTIST, and carries a PNG picture;
+UNTAGGED carries no tags at all. VIDEO is a video of it, a picture of 16 x 16 pixels and the
+sound of UNTAGGED encoded again, written once with AVFoundation. The separation of the tests
+(separated) gives the stems of this song, as the model would give those of a real one.
 """
 
-import json
+import time
+from collections.abc import Callable
+from importlib.resources import files
 from pathlib import Path
 
 import numpy as np
-import soundfile
+import pytest
+import yaml
 
-from adamus.song_library import MULTITRACK
-from adamus.stems import STEMS_FILE
+from adamus import separation, song_library
 
 RATE = 44100  # Hz: not the player's rate, so that a song is converted as a real one is
 TEMPO_BPM = 120.0
@@ -43,10 +47,15 @@ REGISTER = {"drums": CLICK_HZ, "bass": A_HZ["bass"], "other": A_HZ["other"], "vo
 FADE = 4.0  # a drum sound dies away this many times faster than it lasts
 EDGE_S = 0.01  # a held tone begins and ends over this long, without a click
 
-STEMS_DIR = Path(__file__).parent / "songs"
-TAGGED = STEMS_DIR / "tagged.stem.mp4"
-UNTAGGED = STEMS_DIR / "untagged.stem.mp4"
-TITLE, ARTIST = "Synthetic Stems", "AdaMus Tests"
+MODEL_CONFIG = files("bs_roformer") / "configs" / "BS-Rofo-SW-Fixed.yaml"  # with its package
+SEPARATED = tuple(yaml.safe_load(MODEL_CONFIG.read_text())["training"]["instruments"])  # its stems
+STEMS = ("drums", "bass", "other", "vocals")  # of the song: four of them
+WINDOWS = 4  # the stand-in separation tells of so many windows, as the model's are told of
+SONGS_DIR = Path(__file__).parent / "songs"
+TAGGED = SONGS_DIR / "tagged.m4a"
+UNTAGGED = SONGS_DIR / "untagged.m4a"
+VIDEO = SONGS_DIR / "video.mp4"
+TITLE, ARTIST = "Synthetic Song", "AdaMus Tests"
 
 
 def sounding_s() -> tuple[float, float]:
@@ -109,29 +118,75 @@ def held_parts(seconds: float, part: str, level: float) -> np.ndarray:
 
 
 def stems_audio(seconds: float = SECONDS) -> dict[str, np.ndarray]:
-    """The mono tracks of the song by name: "mixture" and each of STEMS_FILE."""
+    """The mono tracks of the song by name: "mixture" and each of STEMS."""
     tracks = {
         "drums": drums(seconds),
         "bass": held_parts(seconds, "bass", BASS),
         "other": held_parts(seconds, "other", OTHER),
         "vocals": np.sum([held(seconds, a, b, VOICE_HZ, VOICE) for a, b in phrases()], axis=0),
     }
-    assert tuple(tracks) == STEMS_FILE, "in the order a Stems file holds them"
+    assert tuple(tracks) == STEMS
     return {"mixture": np.sum(list(tracks.values()), axis=0), **tracks}
 
 
-def multitrack(folder: Path, stems: dict[str, list[np.ndarray]], song: str = "Multitrack",
-               artist: str = "Band") -> Path:  # fmt: skip
-    """A folder of multitracks as MoisesDB holds a song: ``stems`` by name, each a list of the
-    mono sounds of its instruments at RATE, the rate songs are stored at, each listed in
-    data.json as a stem of its own, as MoisesDB lists some."""
-    listed = []
-    for name, sounds in stems.items():
-        (folder / name).mkdir(parents=True, exist_ok=True)
-        for number, sound in enumerate(sounds):  # each listed on its own, as MoisesDB may
-            soundfile.write(folder / name / f"{name}-{number}.wav", sound, RATE)
-            track = {"id": f"{name}-{number}", "extension": "wav", "trackType": name}
-            listed.append({"stemName": name, "tracks": [track]})
-    told = {"song": song, "artist": artist, "genre": "Pop", "stems": listed}
-    (folder / MULTITRACK).write_text(json.dumps(told))
-    return folder
+Separation = Callable[[np.ndarray, separation.Told], dict[str, np.ndarray]]  # as stems_of
+
+
+def separated(song: np.ndarray, told: separation.Told) -> dict[str, np.ndarray]:
+    """The stems of the song, stereo, as long as ``song`` [frames x 2], a recording of it: what
+    the separation (separation.stems_of) would give of it, which the tests do not wait for;
+    ``told`` of each of its WINDOWS as the separation tells of the model's."""
+    for done in range(WINDOWS + 1):
+        told.separating(done, WINDOWS)
+    frames = len(song)
+    made = stems_audio(max(SECONDS, frames / RATE))
+    return {name: np.repeat(made[name][:frames, None], 2, axis=1).astype(np.float32)
+            for name in STEMS}  # fmt: skip
+
+
+def held_after_first_window(held: Callable[[], bool], look_s: float) -> Separation:
+    """``separated``, held after its first window while ``held`` says so, told again every
+    ``look_s`` meanwhile, as a slow separation tells: a cancel stops it there."""
+
+    class Holding:
+        def __init__(self, told: separation.Told) -> None:
+            self._told = told
+
+        def separating(self, done: int, windows: int) -> None:
+            self._told.separating(done, windows)
+            while True:  # until it is let go on, or a cancel stops it (what told raises)
+                if done != 1 or not held():
+                    return
+                time.sleep(look_s)
+                self._told.separating(done, windows)
+
+    return lambda song, told: separated(song, Holding(told))
+
+
+def separating(
+    patch: pytest.MonkeyPatch, separating_as: Separation = separated
+) -> list[np.ndarray]:
+    """The separation of the library as a stand-in, ``separating_as``; every song it is given."""
+    given: list[np.ndarray] = []
+
+    def stems_of(song: np.ndarray, told: separation.Told) -> dict[str, np.ndarray]:
+        given.append(song)
+        return separating_as(song, told)
+
+    patch.setattr(song_library, "stems_of", stems_of)
+    return given
+
+
+class Told:
+    """What the library tells as it adds a song (song_library.Told), kept: each step as it
+    begins, and how many windows of the separation are done, of how many."""
+
+    def __init__(self) -> None:
+        self.steps: list[str] = []
+        self.windows: list[tuple[int, int]] = []
+
+    def step(self, step: str) -> None:
+        self.steps.append(step)
+
+    def separating(self, done: int, windows: int) -> None:
+        self.windows.append((done, windows))

@@ -136,17 +136,4 @@ struct ConsoleLineTests {
         #expect(ConsolesInspector.heard(lines, by: 2) == 3)
         #expect(ConsolesInspector.heard(lines, by: 10) == 4)
     }
-
-    @Test func aLogFollowsItsNewestLinesOnlyWhileItIsScrolledToItsEnd() {
-        #expect(LogTable.isAtEnd(offset: 400, shown: 200, of: 600))  // at the end
-        #expect(LogTable.isAtEnd(offset: 399.5, shown: 200, of: 600))  // less than a point from it
-        #expect(!LogTable.isAtEnd(offset: 398, shown: 200, of: 600))  // scrolled up, if only a little
-        #expect(LogTable.isAtEnd(offset: 0, shown: 200, of: 50))  // all of it in view
-        // only a person scrolling changes whether it follows
-        #expect(!LogTable.follows(true, from: .idle, to: .interacting, atEnd: true))  // the log is theirs
-        #expect(!LogTable.follows(true, from: .interacting, to: .idle, atEnd: false))  // let go above the end
-        #expect(LogTable.follows(false, from: .decelerating, to: .idle, atEnd: true))  // let go at the end
-        #expect(LogTable.follows(true, from: .idle, to: .idle, atEnd: false))  // new lines below: still
-        #expect(!LogTable.follows(false, from: .idle, to: .idle, atEnd: true))
-    }
 }

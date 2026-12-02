@@ -115,7 +115,8 @@ final class Program {
 
     /// The program of the app: that of the project folder it lies in. A development build that
     /// the tests of the window start is given instead the program they started, which answers
-    /// at `ADAMUS_PROGRAM_ADDRESS` to calls with `ADAMUS_PROGRAM_TOKEN`.
+    /// at `ADAMUS_PROGRAM_ADDRESS` to calls with `ADAMUS_PROGRAM_TOKEN`, or the project folder
+    /// `ADAMUS_PROGRAM_FOLDER` whose program they made, to see how the app starts it.
     static func ofApp(in folder: URL) -> Program {
         #if DEBUG
             let given = ProcessInfo.processInfo.environment
@@ -123,6 +124,9 @@ final class Program {
                 let token = given["ADAMUS_PROGRAM_TOKEN"]
             {
                 return Program(running: APIClient(address: address, token: token))
+            }
+            if let project = given["ADAMUS_PROGRAM_FOLDER"] {
+                return ofProject(URL(filePath: project, directoryHint: .isDirectory))
             }
         #endif
         return ofProject(folder)

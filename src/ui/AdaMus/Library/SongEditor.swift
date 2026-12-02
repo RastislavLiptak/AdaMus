@@ -64,7 +64,7 @@ struct SongEditor: View {
         } message: {
             Text(problem ?? "")
         }
-        .frame(width: Metrics.songEditor)
+        .frame(width: Metrics.songSheet)
     }
 
     /// It has a title, and is not being kept already.

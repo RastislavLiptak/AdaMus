@@ -2,9 +2,9 @@
 
 BrainFlow plays the recording at its sampling rate, the real player plays a song of the
 library, and an output that takes the music in real time stands in for the speakers;
-everything else is the real program. The song is the synthetic one in stems, added to the
-library as a Stems file is: at rest its drums are silent, in focus they beat. The project folder
-has a space in its name.
+everything else is the real program but the separation, which gives the synthetic song's own
+stems: the song is added to the library from a recording of it, as any is; at rest its drums are
+silent, in focus they beat. The project folder has a space in its name.
 """
 
 import json
@@ -27,7 +27,7 @@ from tests.support.project_paths import CONFIG_FILE, require_reference_model
 from tests.support.stand_in_machine import place_focus_model
 from tests.support.stand_in_outputs import OUTPUT, RATE, stand_in_output
 from tests.support.synthetic_dataset import write_recording
-from tests.support.synthetic_songs import TAGGED, TITLE
+from tests.support.synthetic_songs import TAGGED, TITLE, Told, separating
 
 # A session in real time takes its time: run by the full run only.
 pytestmark = pytest.mark.slow
@@ -62,8 +62,9 @@ def runs(tmp_path_factory, request):
     patcher.chdir(work)
     stand_in_output(patcher)
     write_recording(work / "data" / "simulated" / "short", synthetic_signals(PROTOCOL), PROTOCOL)
+    separating(patcher)
     library = Library(c.LIBRARY_DIR)
-    song = library.keep(library.draft(TAGGED).id, TITLE, None).id
+    song = library.keep(library.draft(TAGGED, Told()).id, TITLE, None).id
 
     def run(name, recording, config):
         result = run_batch_session(config, name, recording, song)

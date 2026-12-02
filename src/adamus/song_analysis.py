@@ -28,9 +28,11 @@ the rest of the song has been.
 The vocals pause between phrases where they are VOICE_DB under how loud they sang in the
 VOICE_AROUND_S around for PAUSE_S at least: against how loud they sing there, not in the loudest
 part of the song, so that a phrase sung softly, or over the reverb and the other instruments its
-stem also holds, ends too. Measured on the 25 songs of MoisesDB in the library (2026-12-01): their
+stem also holds, ends too. Measured on 25 songs of MoisesDB, their own stems (2026-12-01): their
 phrases end 16.7 times a minute of singing (7.3 against the loudest of the song with 30 dB), the
 next end 3.0 s on (median; 7.9 s), within 8 s 75 % of the time (50 %); some vocals never pause.
+In the vocals the separation gives of those songs it finds the same pauses (F1 0.94, median), the
+bed is the same where the stems are, and the jukebox plays as many beats (2026-12-01).
 They stop between words where, their level averaged over GAP_SMOOTH_S, they are GAP_DB under the
 loudest around for GAP_S at least: where a word is not cut, which they go out in before a jump
 that would cut them, as any is better than the cut. On the same songs: 70 gaps a minute of
@@ -50,7 +52,8 @@ of its sound weighted as ITU-R BS.1770 weighs loudness (K-weighting), which coun
 less than a power would: the bed, the stems that carry the rest (stems.bed_of), plays at rest no
 louder than REST_UNDER_DB under the whole song, the stems added up, so that what joins it in
 focus stands out of it; 4 dB is the median of how much louder the whole song is than its steady
-stems in the library (1.5 to 7.9 dB, 2026-12-01), and twice and more a step the ear notices.
+stems in 25 songs of MoisesDB (1.5 to 7.9 dB, 2026-12-01), and twice and more a step the ear
+notices.
 
 The music plays only beats where the bed sounds as it usually does, so that the rest of the
 music is always there and the same: the largest part of them that leads back into itself. Where
@@ -58,7 +61,7 @@ most of the bed falls silent, as the bass and the guitar of Cruising do for six 
 2:12.7, the rest would not be the same, and focus, the bed being its ground too, would sound as
 thin as rest (heard so, 2026-12-01): a beat whose bed, over the bar around it, is THIN_DB under
 its median is such. Beat by beat, a stem resting for a beat cut the part the jukebox plays to
-28 % of a song; over a bar it plays 85 % of a song's beats in the library (median, 54 % at
+28 % of a song; over a bar it plays 85 % of a song's beats in those 25 songs (median, 54 % at
 least), and still leaves out the six seconds of Cruising.
 """
 

@@ -424,6 +424,16 @@ def test_the_first_look_is_the_main_results(dashboard, played):
     assert {kinds[t] for t in music} == {"pink"}  # one kind
 
 
+def test_a_folder_that_cannot_even_be_listed_says_why(copied):
+    copied.chmod(0)
+    try:
+        dashboard = dashboard_of(copied, None, analysis_pending=False)
+    finally:
+        copied.chmod(0o755)
+    assert dashboard.problem and "Permission denied" in dashboard.problem
+    assert dashboard.sections == []
+
+
 def test_a_session_that_cannot_be_read_has_no_first_look(copied):
     (copied / c.FILE_META).write_text("{")
     unreadable = dashboard_of(copied, None, analysis_pending=False)

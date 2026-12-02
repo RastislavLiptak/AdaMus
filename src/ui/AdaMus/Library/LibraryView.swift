@@ -1,13 +1,14 @@
 // The song library, in a window of its own, which the Window menu opens, and so does the form of
 // a new session to choose its song: the songs in a sidebar, as Apple Music lists them (the
 // cover, the title and the artist under it), the one selected beside it (HIG "Sidebars", "Split
-// views"). A song is added with the button at the foot of the sidebar, as a session is, and
-// changed in the editor, a sheet over the window (SongEditor), where a song added (a Stems file,
-// or a folder of multitracks as MoisesDB holds a song) is first named before it goes into the
-// library; it is deleted as a session is: with its context menu, Edit ▸ Delete, the Delete key
-// or the toolbar's button, then confirmed, as it cannot be undone (HIG "Alerts"). While the form
-// asks for a song and one is selected, Choose at the foot of the window takes it; otherwise the
-// window has no foot.
+// views"). A song is added with the button at the foot of the sidebar, as a session is, from a
+// recording of it, which the program separates into its stems and analyses while a sheet over
+// the window shows how it goes (SongAdding); the sheet then becomes the editor (SongEditor),
+// where it is named before it goes into the library, and where a song of the library is
+// changed. A song is deleted as a session is: with its context menu, Edit ▸ Delete, the Delete
+// key or the toolbar's button, then confirmed, as it cannot be undone (HIG "Alerts"). While the
+// form asks for a song and one is selected, Choose at the foot of the window takes it; otherwise
+// the window has no foot.
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -52,12 +53,16 @@ struct LibraryView: View {
         // a toolbar with nothing in it is none, and the window lower without it: as high whether
         // anything is chosen or not
         .toolbar { ToolbarSpacer(.flexible) }
-        // a Stems file is an MP4 file; a song of MoisesDB, a folder
-        .fileImporter(isPresented: $adding, allowedContentTypes: [.mpeg4Movie, .folder]) {
+        // a recording is a sound file, or a video file of the kinds macOS reads the sound of
+        .fileImporter(isPresented: $adding, allowedContentTypes: [.audio, .mpeg4Movie, .quickTimeMovie]) {
             if case .success(let url) = $0 { Task { await library.add(url) } }
         }
-        .sheet(item: Binding(get: { library.draft }, set: { if $0 == nil { Task { await library.discard() } } })) {
-            SongEditor(draft: $0, library: library)
+        .sheet(isPresented: Binding(get: { library.adding != nil || library.draft != nil }, set: closed)) {
+            if let draft = library.draft {
+                SongEditor(draft: draft, library: library)
+            } else if let adding = library.adding {
+                SongAdding(adding: adding)
+            }
         }
         .alert(
             "Delete “\(library.toDelete?.title ?? "")”?",
@@ -88,6 +93,17 @@ struct LibraryView: View {
         .task { await library.load() }
     }
 
+    /// The sheet closed by its Cancel, or Escape: the draft it shows is put aside, or the song
+    /// being added stopped.
+    private func closed(_ shown: Bool) {
+        guard !shown else { return }
+        if library.draft != nil {
+            Task { await library.discard() }
+        } else if library.adding != nil {
+            Task { await library.cancelAdding() }
+        }
+    }
+
     @ViewBuilder private var detail: some View {
         if let song = library.selected {
             SongView(song: song, library: library)
@@ -100,11 +116,11 @@ struct LibraryView: View {
             } actions: {
                 Button("Try Again") { Task { await library.load() } }
             }
-        } else if library.songs.isEmpty && library.adding == nil {
+        } else if library.songs.isEmpty {
             ContentUnavailableView {
                 Label("No Songs", systemImage: "music.note.list")
             } description: {
-                Text("A song you add as a Stems file (.stem.mp4) or a MoisesDB folder appears here.")
+                Text("A song you add from a recording of it appears here.")
             } actions: {
                 Button("Add Song") { adding = true }
                     .disabled(!library.canAdd)
@@ -132,7 +148,7 @@ struct LibraryView: View {
     }
 }
 
-/// The songs, by title, and those still being analysed; the button that adds one at its foot.
+/// The songs, by title; the button that adds one at its foot.
 struct SongList: View {
     @Bindable var library: LibraryModel
     let add: () -> Void
@@ -146,15 +162,6 @@ struct SongList: View {
             ForEach(library.songs) { song in
                 SongRow(song: song, cover: library.api.song(song).cover)
                     .tag(song.id)
-            }
-            if let name = library.adding {
-                Label {
-                    Text(name).lineLimit(1)
-                } icon: {
-                    ProgressView().controlSize(.small)
-                }
-                .foregroundStyle(.secondary)
-                .help("The song is analysed")
             }
         }
         .contextMenu(forSelectionType: Song.ID.self) { chosen in

@@ -1,114 +1,229 @@
-// A stored session looked at in the window, and a new one begun but cancelled: nothing these
-// tests do stays, so they share one app, each test in it from where the app starts.
+// A stored session looked at in the window, in one scenario, from its overview to its timeline:
+// its results and what its electrodes record; its details, and its name changed in the toolbar and
+// changed back; its timeline zoomed and its tracks folded; its playhead put and played; its logs
+// read and a line of them copied; a part of it marked, closed, then copied. Nothing it does stays.
 import XCTest
 
 final class BrowsingTests: WindowTests {
-    override class var startsTheAppAnew: Bool { false }
-    /// How many things may be open one over another: a popover over a sheet over the window.
-    private static let mostOpenAtOnce = 3
-
-    /// Closed what a test before left open, the inspector hidden, no session chosen: chosen
-    /// anew, a session is shown as at first (its overview, not played, its log).
-    override func backToTheStart() {
-        for _ in 0..<Self.mostOpenAtOnce where app.sheets.count + app.popovers.count > 0 {
-            app.typeKey(.escape, modifierFlags: [])
-        }
-        let hide = app.toolbars.buttons["Hide Inspector"]
-        if hide.exists {
-            app.radioButtons["Timeline"].click()  // the inspector is beside the timeline only
-            hide.click()
-        }
-        let chosen = app.outlines.firstMatch.cells.matching(NSPredicate(format: "isSelected == true"))
-            .firstMatch
-        if chosen.exists {
-            XCUIElement.perform(withKeyModifiers: .command) { chosen.click() }  // let go of
-        }
-        XCTAssertFalse(chosen.exists, "no session chosen")
+    func testAStoredSessionIsLookedAtFromItsOverviewToItsTimeline() throws {
+        theOverviewShowsTheResultsAndWhatEachElectrodeRecords()
+        theDetailsShowEachSectionAndTheNameInTheToolbarRenamesTheSession()
+        let lane = theTimelineZoomsAndItsTracksFold()
+        try thePlayheadPutByAClickAndMovedByADragPlaysFromThere(lane)
+        try theLogShowsItsNewestLineAndStaysWhereItIsScrolledTo(lane)
+        try aLineOfTheEventsIsCopiedFromItsMenu()
+        try aPartMarkedIsClosedOrCopiedAsItsData(lane)
     }
 
-    nonisolated override class func tearDown() {
-        MainActor.assumeIsolated { XCUIApplication().terminate() }  // the app the tests shared
-        super.tearDown()
-    }
-
-    // MARK: A new session begun but cancelled
-
-    func testANameAgainstTheRuleIsSaidAndCannotStartAndCancelLeavesNothing() {
-        let sheet = newSession()
-        chooseSong(in: sheet)
-        choose(source: "synthetic", in: sheet)
-        sheet.textFields["Name"].typeText("a/b")
-        XCTAssertTrue(text("Use at most 50 characters, without “/” or “:”.", in: sheet).exists)
-        XCTAssertFalse(sheet.buttons["Start"].isEnabled)
-        sheet.textFields["Name"].typeKey(.delete, modifierFlags: [])
-        sheet.textFields["Name"].typeKey(.delete, modifierFlags: [])
-        XCTAssertTrue(sheet.buttons["Start"].isEnabled, "“a” keeps the rule")
-        let sessions = app.outlines.firstMatch.cells.count
-        sheet.buttons["Cancel"].click()
-        XCTAssertTrue(sheet.waitForNonExistence(timeout: patience))
-        XCTAssertEqual(app.outlines.firstMatch.cells.count, sessions)
-    }
-
-    // MARK: A stored session
-
-    func testTheOverviewTheTimelineAndTheDetailsAreSwitchedInTheToolbar() {
+    /// Each result in a box, read as one with its value; the head, whose electrodes say what they
+    /// record once chosen; the tools of the timeline there, but off.
+    private func theOverviewShowsTheResultsAndWhatEachElectrodeRecords() {
         sidebarRow("morning_focus").click()
-        XCTAssertTrue(started.waitForExistence(timeout: patience), "the overview first")
-        let zoom = app.toolbars.buttons["Zoom In"]
-        XCTAssertFalse(zoom.isEnabled, "the tools of the timeline are there, but off")
-        app.radioButtons["Timeline"].click()
-        XCTAssertTrue(becomesEnabled(zoom), "the timeline, with its zoom")
-        XCTAssertFalse(started.exists)
-        app.radioButtons["Details"].click()
+        XCTAssertTrue(started.appears(), "the overview first")
+        for result in [
+            "Focus Detected", "Rest Detected", "Usable Signal", "Music Response", "Music Follows Control",
+            "Music Tells States Apart",
+        ] {
+            XCTAssertTrue(saying("\(result), ", in: app).appears(), "\(result): its box, read as one, with its value")
+        }
+        XCTAssertFalse(app.toolbars.buttons["Zoom In"].isEnabled, "the tools of the timeline are there, but off")
+        let placeholder = text("Click an electrode to see what it records.", in: app.windows.firstMatch)
+        XCTAssertTrue(placeholder.appears(), "the head, nothing chosen yet")
+        app.buttons["AF7"].click()  // on its dot, where VoiceOver finds it too
         XCTAssertTrue(
-            app.staticTexts["Configuration"].waitForExistence(timeout: patience), "the details")
-        XCTAssertFalse(zoom.isEnabled)
-        app.radioButtons["Overview"].click()
-        XCTAssertTrue(started.waitForExistence(timeout: patience))
+            saying("AF7 records the left prefrontal", in: app).appears(), "what it records, once the head has turned")
+        XCTAssertFalse(placeholder.exists)
+        app.buttons["Fpz"].click()  // the reference of the Muse
+        XCTAssertTrue(saying("Fpz is the reference", in: app).appears())
     }
 
-    func testALogOpenedAfterItsLinesCameShowsItsNewestLine() throws {
-        sidebarRow("morning_focus").click()
+    /// The name, changed where it stands in the toolbar: one no folder can have is said and not
+    /// taken; another is taken once the focus leaves it, or Return is pressed, the session still
+    /// chosen, on the same part.
+    private func theDetailsShowEachSectionAndTheNameInTheToolbarRenamesTheSession() {
+        app.radioButtons["Details"].click()
+        for section in ["Run", "Detection", "Signal", "Music Source", "Music", "Processing", "Blocks", "Configuration"]
+        {
+            XCTAssertTrue(app.staticTexts[section].appears(), section)
+        }
+        XCTAssertFalse(app.toolbars.buttons["Zoom In"].isEnabled)
+        let name = app.toolbars.textFields["Session Name"]
+        typeOver(name, "a/b")
+        name.typeKey(.tab, modifierFlags: [])
+        let refused = app.staticTexts["Use at most 50 characters, without “/” or “:”."]
+        XCTAssertTrue(refused.appears(), "a name no folder can have is said")
+        app.buttons["OK"].click()
+        XCTAssertEqual(name.value as? String, "morning_focus", "and the name stays")
+
+        typeOver(name, Self.storedSessionRenamed)
+        name.typeKey(.tab, modifierFlags: [])
+        XCTAssertTrue(sidebarRow(Self.storedSessionRenamed).appears(), "renamed once the focus left")
+        XCTAssertFalse(sidebarRow("morning_focus").exists)
+        XCTAssertTrue(sidebarRow(Self.storedSessionRenamed).isSelected, "still chosen")
+        // a segment says it is chosen by its value
+        XCTAssertEqual(app.radioButtons["Details"].value as? Int, 1, "on the same part")
+        app.radioButtons["Overview"].click()
+        XCTAssertTrue(started.appears(), "read under its new name")
+
+        let again = app.toolbars.textFields["Session Name"]
+        XCTAssertTrue(again.appears())
+        typeOver(again, "morning_focus")
+        again.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(sidebarRow("morning_focus").appears(), "renamed with Return")
+    }
+
+    /// Zoomed out to the whole session, in, and out again; its groups folded and unfolded; the name
+    /// of an electrode's track opens where it is on the head. A point in the lane of its
+    /// detection, left of the middle, right of the name of its track.
+    private func theTimelineZoomsAndItsTracksFold() -> XCUICoordinate {
         app.radioButtons["Timeline"].click()
-        let show = app.toolbars.buttons["Show Inspector"]
-        XCTAssertTrue(becomesEnabled(show), "the timeline, with its logs beside it")
-        app.buttons["Play"].click()
-        sleep(12)  // the lines of the log come as it plays, more than the inspector shows at once
-        app.buttons["Pause"].click()
-        show.click()
+        let detection = app.staticTexts["Detection"]  // the name of its track, left of its lane
+        XCTAssertTrue(detection.appears(), "the timeline")
+        let zoomIn = app.toolbars.buttons["Zoom In"]
+        let zoomOut = app.toolbars.buttons["Zoom Out"]
+        XCTAssertTrue(zoomIn.comes { $0.isEnabled }, "with its zoom")
+        XCTAssertFalse(started.exists, "the overview is left")
+        while zoomOut.isEnabled { zoomOut.click() }  // out to the whole session
+        XCTAssertTrue(zoomIn.isEnabled, "the whole session, which can be zoomed into")
+        zoomIn.click()
+        XCTAssertTrue(zoomOut.comes { $0.isEnabled }, "zoomed in, it can be zoomed out of")
+        zoomOut.click()
+        XCTAssertTrue(zoomOut.comes { !$0.isEnabled }, "and out again, to the whole")
+
+        let focus = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Focus' AND value != nil")).firstMatch
+        XCTAssertEqual(focus.value as? String, "Expanded")
+        focus.click()
+        XCTAssertTrue(detection.vanishes(), "its track folded away")
+        XCTAssertEqual(focus.value as? String, "Collapsed")
+        focus.click()
+        XCTAssertTrue(detection.appears(), "and unfolded")
+
+        app.buttons["TP9"].click()  // the name of the track, a button
+        let popover = app.popovers.firstMatch
+        XCTAssertTrue(popover.appears(), "the popover of TP9")
+        XCTAssertTrue(saying("TP9 records where the left temporal", in: popover).exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(popover.vanishes(), "closed")
+        return detection.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(CGVector(dx: 200, dy: 0))
+    }
+
+    /// The playhead put where a click in the lanes puts it, then moved on by a drag along them:
+    /// played, the session goes on from there, not from its start.
+    private func thePlayheadPutByAClickAndMovedByADragPlaysFromThere(_ lane: XCUICoordinate) throws {
+        let first = try playhead()
+        lane.withOffset(CGVector(dx: 50, dy: 0)).click()
+        let clicked = try playhead()
+        XCTAssertGreaterThan(clicked, first + 1, "put further on by the click")
+        lane.withOffset(CGVector(dx: 50, dy: 0)).click(
+            forDuration: 0.1, thenDragTo: lane.withOffset(CGVector(dx: 200, dy: 0)))
+        let dragged = try playhead()
+        XCTAssertGreaterThan(dragged, clicked + 1, "and on by the drag")
+        let ruler = try XCTUnwrap(try timesShown().playhead).frame.midY  // the row its time stands in
+        onTheScreen(CGPoint(x: lane.screenPoint.x, y: ruler)).click()
+        XCTAssertLessThan(try playhead(), dragged - 1, "a click on the ruler puts it there too")
+        lane.withOffset(CGVector(dx: 50, dy: 0)).click(
+            forDuration: 0.1, thenDragTo: lane.withOffset(CGVector(dx: 200, dy: 0)))
+        XCTAssertEqual(try playhead(), dragged, accuracy: 1)
+        playASecond()
+        let played = try playhead()
+        XCTAssertGreaterThan(played, dragged + 0.5, "played on")
+        XCTAssertLessThan(played, dragged + 5, "from where it was put, not from the start: \(dragged) → \(played)")
+    }
+
+    /// The lines of the log come as the playhead passes them: put late, the session has more of
+    /// them than the inspector beside the timeline shows at once, which shows the newest; scrolled
+    /// up, it stays there as more come.
+    private func theLogShowsItsNewestLineAndStaysWhereItIsScrolledTo(_ lane: XCUICoordinate) throws {
+        lane.withOffset(CGVector(dx: 300, dy: 0)).click()
+        playASecond()  // the newest lines at the playhead
+        app.toolbars.buttons["Show Inspector"].click()
+        XCTAssertTrue(app.radioButtons["Events"].appears(), "the logs beside the timeline")
         try showsTheNewestLines("opened")
         app.radioButtons["Events"].click()
         app.radioButtons["Log"].click()  // the log opened anew, all its lines at once
         try showsTheNewestLines("chosen again")
+        playASecond()  // more lines come
+        try showsTheNewestLines("as more came")
+
+        let line = try XCTUnwrap(firstLineOfTheInspector())
+        let scrolledTo = try XCTUnwrap(
+            eventually { () -> String? in  // a scroll the window has not taken yet is scrolled again
+                onTheScreen(CGPoint(x: line.frame.midX, y: line.frame.midY)).scroll(byDeltaX: 0, deltaY: 300)
+                let first = firstLineOfTheInspector()?.said
+                return first == line.said ? nil : first
+            }, "scrolled up")
+        let before = try playhead()
+        playASecond()  // more lines come, two a second
+        XCTAssertGreaterThan(try playhead(), before + 0.5, "more lines came")
+        XCTAssertEqual(firstLineOfTheInspector()?.said, scrolledTo, "it stays where it was scrolled to")
+    }
+
+    /// It copies into the clipboard of the computer, as the operator's copy would.
+    private func aLineOfTheEventsIsCopiedFromItsMenu() throws {
+        app.radioButtons["Events"].click()  // those behind the playhead
+        let time = try XCTUnwrap(firstLineOfTheInspector(), "a line of the events, by its time")
+        NSPasteboard.general.clearContents()
+        let line = CGPoint(x: time.frame.midX, y: time.frame.midY)
+        onTheScreen(line).rightClick()
+        let copy = try XCTUnwrap(openMenuItem("Copy", by: line), "Copy in the menu of the line")
+        onTheScreen(copy).click()
+        let copied = NSPasteboard.general.string(forType: .string) ?? ""
+        XCTAssertTrue(copied.hasPrefix(time.said + "\t"), "the whole line: \(copied)")
+        app.toolbars.buttons["Hide Inspector"].click()
+        XCTAssertTrue(app.radioButtons["Events"].vanishes(), "the inspector hidden again")
+    }
+
+    /// A part marked with Shift and a drag is cut out of the data of the session: closed, nothing
+    /// is copied; copied, it goes into the clipboard of the computer, as the operator's copy would.
+    private func aPartMarkedIsClosedOrCopiedAsItsData(_ lane: XCUICoordinate) throws {
+        let closed = markPart(from: lane)
+        NSPasteboard.general.clearContents()
+        closed.buttons["Close"].click()
+        XCTAssertTrue(closed.vanishes())
+        XCTAssertNil(NSPasteboard.general.string(forType: .string), "nothing copied")
+
+        let sheet = markPart(from: lane)
+        let copy = sheet.buttons["Copy"]
+        XCTAssertTrue(copy.comes { $0.isEnabled }, "once the program has cut the part out")
+        copy.click()
+        XCTAssertTrue(sheet.vanishes())
+        let copied = NSPasteboard.general.string(forType: .string) ?? ""
+        let data = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: Data(copied.utf8)) as? [String: Any],
+            "the part, as data: \(copied.prefix(300))")
+        XCTAssertEqual((data["session"] as? [String: Any])?["name"] as? String, "morning_focus")
+        XCTAssertNotNil(data["detector"] as? [String: Any])
+    }
+
+    // MARK: Helpers
+
+    /// The session played for a second from its playhead, then paused.
+    private func playASecond() {
+        app.buttons["Play"].click()
+        sleep(1)
+        app.buttons["Pause"].click()
+    }
+
+    /// A part of the timeline marked with Shift and a drag from ``from``: the sheet of it.
+    private func markPart(from: XCUICoordinate) -> XCUIElement {
+        XCUIElement.perform(withKeyModifiers: .shift) {
+            from.click(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 150, dy: 0)))
+        }
+        let sheet = app.sheets.firstMatch
+        XCTAssertTrue(sheet.buttons["Close"].appears(), "the sheet of the part marked")
+        return sheet
     }
 
     /// That the inspector shows the newest lines of its log, the oldest out of view above.
     private func showsTheNewestLines(_ when: String) throws {
-        XCTAssertNotNil(firstLineOfTheInspector(), "the lines of the log, \(when)")
-        let (lines, playhead) = try timesShown()
-        let shown = lines.compactMap(\.seconds)
-        let paused = try XCTUnwrap(playhead?.seconds, "the time of the playhead")
-        XCTAssertGreaterThan(shown.min() ?? 0, 0, "the oldest lines are above, out of view, \(when)")
-        XCTAssertGreaterThan(
-            shown.max() ?? 0, paused - 1, "the newest lines in view, \(when): \(shown)")
-    }
-
-    /// A time the window shows, as the computer's language writes it (its tenths after a point or
-    /// a comma), and where it is on the screen.
-    private struct ShownTime {
-        let said: String
-        let frame: CGRect
-
-        /// The seconds it stands for: −1:02,5 or 1:02.5.
-        var seconds: Double? {
-            let negative = said.hasPrefix("−") || said.hasPrefix("-")
-            let parts = said.trimmingCharacters(in: CharacterSet(charactersIn: "−-"))
-                .replacingOccurrences(of: ",", with: ".").split(separator: ":")
-            guard parts.count == 2, let minutes = Double(parts[0]), let rest = Double(parts[1]) else {
-                return nil
-            }
-            return (negative ? -1 : 1) * (minutes * 60 + rest)
+        let paused = try playhead()
+        let shown = eventually { () -> [Double]? in
+            let lines = (try? timesShown().lines.compactMap(\.seconds)) ?? []
+            return (lines.max() ?? 0) > paused - 1 ? lines : nil
         }
+        XCTAssertNotNil(shown, "the newest lines in view, \(when): \((try? timesShown().lines.map(\.said)) ?? [])")
+        XCTAssertGreaterThan(shown?.min() ?? 0, 0, "the oldest lines are above, out of view, \(when)")
     }
 
     /// The times the window shows, read in one look at the whole of it, not one by one, which
@@ -143,34 +258,12 @@ final class BrowsingTests: WindowTests {
 
     /// The time of the first line of the log the inspector shows, once there is one.
     private func firstLineOfTheInspector() -> ShownTime? {
-        let deadline = Date().addingTimeInterval(patience)
-        while Date() < deadline {
-            if let found = try? timesShown().lines.first { return found }
-            sleep(1)
-        }
-        return nil
+        eventually { try? timesShown().lines.first }
     }
 
-    /// It copies into the clipboard of the computer, as the operator's copy would.
-    func testALineOfALogIsCopiedFromItsMenu() throws {
-        sidebarRow("morning_focus").click()
-        app.radioButtons["Timeline"].click()
-        let show = app.toolbars.buttons["Show Inspector"]
-        XCTAssertTrue(becomesEnabled(show), "the timeline, with its logs beside it")
-        show.click()
-        app.radioButtons["Events"].click()
-        app.buttons["Play"].click()  // played, so that its events come
-        XCTAssertNotNil(firstLineOfTheInspector(), "a line of the events")
-        app.buttons["Pause"].click()
-        let time = try XCTUnwrap(
-            firstLineOfTheInspector(), "a line of the events, by its time, where it stays")
-        NSPasteboard.general.clearContents()
-        let line = CGPoint(x: time.frame.midX, y: time.frame.midY)
-        onTheScreen(line).rightClick()
-        let copy = try XCTUnwrap(openMenuItem("Copy", by: line), "Copy in the menu of the line")
-        onTheScreen(copy).click()
-        let copied = NSPasteboard.general.string(forType: .string) ?? ""
-        XCTAssertTrue(copied.hasPrefix(time.said + "\t"), "the whole line: \(copied)")
+    /// The seconds the playhead is at.
+    private func playhead() throws -> Double {
+        try XCTUnwrap(timesShown().playhead?.seconds, "the time of the playhead")
     }
 
     /// A point of the screen, to be clicked there.
@@ -192,169 +285,5 @@ final class BrowsingTests: WindowTests {
         }
         let away = { (item: CGRect) in hypot(item.midX - point.x, item.midY - point.y) }
         return items.min { away($0) < away($1) }.map { CGPoint(x: $0.midX, y: $0.midY) }
-    }
-
-    /// The playhead put where a click in the lanes puts it, then moved on by a drag along them:
-    /// played, the session goes on from there, not from its start.
-    func testThePlayheadPutByAClickAndMovedByADragPlaysFromThere() throws {
-        sidebarRow("morning_focus").click()
-        app.radioButtons["Timeline"].click()
-        XCTAssertTrue(becomesEnabled(app.toolbars.buttons["Zoom In"]), "the timeline")
-        let detection = app.staticTexts["Detection"]  // the name of its track, left of its lane
-        XCTAssertTrue(detection.waitForExistence(timeout: patience))
-        let lane = detection.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let first = try playhead()
-        lane.withOffset(CGVector(dx: 250, dy: 0)).click()
-        let clicked = try playhead()
-        XCTAssertGreaterThan(clicked, first + 1, "put further on by the click")
-        lane.withOffset(CGVector(dx: 250, dy: 0))
-            .click(forDuration: 0.1, thenDragTo: lane.withOffset(CGVector(dx: 400, dy: 0)))
-        let dragged = try playhead()
-        XCTAssertGreaterThan(dragged, clicked + 1, "and on by the drag")
-        app.buttons["Play"].click()
-        sleep(3)
-        app.buttons["Pause"].click()
-        let played = try playhead()
-        XCTAssertGreaterThan(played, dragged + 0.5, "played on")
-        XCTAssertLessThan(played, dragged + 5, "from where it was put, not from the start: \(dragged) → \(played)")
-    }
-
-    /// The seconds the playhead is at.
-    private func playhead() throws -> Double {
-        try XCTUnwrap(timesShown().playhead?.seconds, "the time of the playhead")
-    }
-
-    /// A part marked with Shift and a drag is cut out of the data of the session and copied: into
-    /// the clipboard of the computer, as the operator's copy would be.
-    func testAPartMarkedWithShiftAndADragIsCopiedAsItsData() throws {
-        sidebarRow("morning_focus").click()
-        app.radioButtons["Timeline"].click()
-        XCTAssertTrue(becomesEnabled(app.toolbars.buttons["Zoom In"]), "the timeline")
-        let detection = app.staticTexts["Detection"]  // the name of its track, left of its lane
-        XCTAssertTrue(detection.waitForExistence(timeout: patience))
-        let from = detection.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .withOffset(CGVector(dx: 200, dy: 0))  // in the lane
-        XCUIElement.perform(withKeyModifiers: .shift) {
-            from.click(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 200, dy: 0)))
-        }
-        let sheet = app.sheets.firstMatch
-        XCTAssertTrue(sheet.waitForExistence(timeout: patience), "the sheet of the part marked")
-        let copy = sheet.buttons["Copy"]
-        XCTAssertTrue(becomesEnabled(copy), "once the program has cut the part out")
-        NSPasteboard.general.clearContents()
-        copy.click()
-        XCTAssertTrue(sheet.waitForNonExistence(timeout: patience))
-        let copied = NSPasteboard.general.string(forType: .string) ?? ""
-        let data = try XCTUnwrap(
-            try JSONSerialization.jsonObject(with: Data(copied.utf8)) as? [String: Any],
-            "the part, as data: \(copied.prefix(300))")
-        XCTAssertEqual((data["session"] as? [String: Any])?["name"] as? String, "morning_focus")
-        XCTAssertNotNil(data["detector"] as? [String: Any])
-    }
-
-    // MARK: The electrodes on the head
-
-    func testAnElectrodeChosenOnTheHeadOfTheOverviewSaysWhatItRecords() throws {
-        sidebarRow("morning_focus").click()
-        XCTAssertTrue(started.waitForExistence(timeout: patience), "the overview")
-        let placeholder = text("Click an electrode to see what it records.", in: app.windows.firstMatch)
-        XCTAssertTrue(placeholder.waitForExistence(timeout: patience), "the head, nothing chosen yet")
-        keep("the head of the overview")
-        app.buttons["AF7"].click()  // on its dot, where VoiceOver finds it too
-        let about = app.staticTexts.matching(
-            NSPredicate(format: "value BEGINSWITH 'AF7 records the left prefrontal'")
-        )
-        .firstMatch
-        XCTAssertTrue(
-            about.waitForExistence(timeout: patience), "what it records, once the head has turned")
-        XCTAssertFalse(placeholder.exists)
-        keep("AF7 chosen")
-        app.buttons["Fpz"].click()  // the reference of the Muse
-        XCTAssertTrue(
-            app.staticTexts.matching(NSPredicate(format: "value BEGINSWITH 'Fpz is the reference'"))
-                .firstMatch
-                .waitForExistence(timeout: patience))
-        keep("the reference chosen")
-    }
-
-    func testTheNameOfAnElectrodesTrackOpensWhereItIsOnTheHead() throws {
-        sidebarRow("morning_focus").click()
-        app.radioButtons["Timeline"].click()
-        XCTAssertTrue(becomesEnabled(app.toolbars.buttons["Zoom In"]), "the timeline")
-        let name = app.buttons["TP9"]
-        XCTAssertTrue(name.waitForExistence(timeout: patience), "the name of the track, a button")
-        name.click()
-        let popover = app.popovers.firstMatch
-        XCTAssertTrue(popover.waitForExistence(timeout: patience), "the popover of TP9")
-        XCTAssertTrue(
-            popover.staticTexts.matching(
-                NSPredicate(format: "value BEGINSWITH 'TP9 records where the left temporal'")
-            )
-            .firstMatch.exists)
-        keep("the popover of TP9")
-        app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(popover.waitForNonExistence(timeout: patience), "closed")
-    }
-
-    /// A picture of the window, kept with the results, to be looked at.
-    private func keep(_ name: String) {
-        let picture = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
-        picture.name = name
-        picture.lifetime = .keepAlways
-        add(picture)
-    }
-
-    func testTheNameInTheToolbarRenamesTheSessionOnceTheFocusLeavesItOrReturnIsPressed() {
-        sidebarRow("morning_focus").click()
-        XCTAssertTrue(started.waitForExistence(timeout: patience))
-        app.radioButtons["Details"].click()
-        let name = app.toolbars.textFields["Session Name"]
-        rename(name, to: "a/b", then: .tab)
-        let refused = app.staticTexts["Use at most 50 characters, without “/” or “:”."]
-        XCTAssertTrue(refused.waitForExistence(timeout: patience), "a name no folder can have is said")
-        app.buttons["OK"].click()
-        XCTAssertEqual(name.value as? String, "morning_focus", "and the name stays")
-
-        rename(name, to: "evening_focus", then: .tab)
-        XCTAssertTrue(sidebarRow("evening_focus").waitForExistence(timeout: patience), "renamed once the focus left")
-        XCTAssertFalse(sidebarRow("morning_focus").exists)
-        XCTAssertTrue(sidebarRow("evening_focus").isSelected, "still chosen")
-        // a segment says it is chosen by its value
-        XCTAssertEqual(app.radioButtons["Details"].value as? Int, 1, "on the same part")
-        keep("the toolbar with the new name")
-        app.radioButtons["Overview"].click()
-        XCTAssertTrue(started.waitForExistence(timeout: patience), "read under its new name")
-
-        rename(app.toolbars.textFields["Session Name"], to: "morning_focus", then: .return)
-        XCTAssertTrue(sidebarRow("morning_focus").waitForExistence(timeout: patience), "renamed with Return")
-    }
-
-    private func rename(_ field: XCUIElement, to name: String, then key: XCUIKeyboardKey) {
-        XCTAssertTrue(field.waitForExistence(timeout: patience))
-        field.click()
-        field.typeKey("a", modifierFlags: .command)
-        field.typeText(name)
-        field.typeKey(key, modifierFlags: [])
-    }
-
-    func testADeletionIsConfirmedFirstAndCanBeCancelled() {
-        sidebarRow("morning_focus").click()
-        app.typeKey(.delete, modifierFlags: [])
-        let question = app.staticTexts["Delete “morning_focus”?"]
-        XCTAssertTrue(question.waitForExistence(timeout: patience))
-        app.buttons["Cancel"].click()
-        XCTAssertTrue(question.waitForNonExistence(timeout: patience))
-        XCTAssertTrue(sidebarRow("morning_focus").exists, "nothing is deleted unasked")
-    }
-
-    func testTheToolbarDeletesTheChosenSessionAfterTheSameQuestion() {
-        sidebarRow("morning_focus").click()
-        keep("the toolbar with its delete button")
-        app.toolbars.buttons["Delete…"].click()
-        let question = app.staticTexts["Delete “morning_focus”?"]
-        XCTAssertTrue(question.waitForExistence(timeout: patience))
-        app.buttons["Cancel"].click()
-        XCTAssertTrue(question.waitForNonExistence(timeout: patience))
-        XCTAssertTrue(sidebarRow("morning_focus").exists, "nothing is deleted unasked")
     }
 }

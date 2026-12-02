@@ -2,7 +2,8 @@
 // the head turns it to the viewer on a spring, from wherever it is, so that another click or a
 // drag takes over at any moment (with Reduce Motion it is turned at once); its text comes as the
 // head nearly faces it. The dot under the pointer lights up, the others dim while one is chosen,
-// each easing to how lit it should be. Advanced once a frame by the scene it turns.
+// each easing to how lit it should be. Advanced a frame at a time by the view that draws it, for
+// as long as anything still moves.
 import Observation
 import SwiftUI
 import simd
@@ -25,12 +26,29 @@ final class HeadTurner {
     @ObservationIgnored private var target: HeadTurn?
     @ObservationIgnored private var lit: [String: Float] = [:]
     @ObservationIgnored private var dragged: CGSize?  // how far the drag has gone, while it goes
+    /// The scene the dots were last lit in: one made anew has them all lit as they are.
+    @ObservationIgnored private weak var litIn: HeadScene?
 
     init(set: ElectrodeSet) {
         self.set = set
     }
 
     var camera: HeadCamera { HeadCamera(size: size) }
+
+    /// What the head looks like, as far as what is done to it decides: how it is turned, which dot
+    /// is chosen and which is pointed at.
+    struct Look: Equatable {
+        let turn: HeadTurn
+        let chosen: String?
+        let hovered: String?
+    }
+
+    var look: Look { Look(turn: turn, chosen: chosen, hovered: hovered) }
+
+    /// Whether a frame more would change it: the head still turns, or a dot still eases.
+    var moving: Bool {
+        target != nil || set.placed.contains { (lit[$0.name] ?? 1) != litGoal(of: $0.name) }
+    }
 
     func choose(_ name: String?) {
         chosen = name
@@ -102,16 +120,24 @@ final class HeadTurner {
         scene.turn(turn)
         scene.show(chosen: chosen)
         let ease = reduceMotion ? 1 : 1 - exp(-seconds / Metrics.Head.fade)
+        let anew = scene !== litIn
+        litIn = scene
         for electrode in set.placed {
             let name = electrode.name
-            let full = chosen == nil || name == chosen || name == hovered
+            let goal = litGoal(of: name)
             let now = lit[name] ?? 1
-            let next = now + ((full ? 1 : Float(Palette.Head.dimmed)) - now) * ease
-            if next != now || lit[name] == nil {
+            let eased = now + (goal - now) * ease
+            let next = abs(goal - eased) < Metrics.Head.litSettled ? goal : eased
+            if next != now || lit[name] == nil || anew {
                 lit[name] = next
                 scene.light(name, next)
             }
         }
+    }
+
+    /// How lit the dot of ``name`` is to be: in full unless another is chosen, or under the pointer.
+    private func litGoal(of name: String) -> Float {
+        chosen == nil || name == chosen || name == hovered ? 1 : Float(Palette.Head.dimmed)
     }
 
     private func settle(at turned: HeadTurn) {

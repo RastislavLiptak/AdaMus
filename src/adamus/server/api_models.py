@@ -341,5 +341,20 @@ class DraftKept(BaseModel):
     picture: str | None = None  # the path of a picture on this computer; none keeps its own
 
 
-class DraftOfFile(BaseModel):
-    path: str  # of the Stems file or the multitrack folder on this computer, stored in the draft
+class Recording(BaseModel):
+    """A recording of a song on this computer, which is added to the library."""
+
+    path: str
+
+
+class Adding(BaseModel):
+    """How adding a song from a recording goes, as the app shows it while it waits: the step it
+    is at, said as it is shown; how much is done (0 to 1) and the seconds left, once they can be
+    told; once it has ended, the draft of the song, or why there is none (cancelled, neither)."""
+
+    step: str
+    done: float | None
+    seconds_left: float | None
+    ended: bool
+    draft: Song | None
+    problem: str | None

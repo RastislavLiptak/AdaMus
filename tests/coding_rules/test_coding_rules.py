@@ -262,12 +262,13 @@ MAY_USE = {
     "realtime": (*BASICS, "adamus.detection", "adamus.protocol", "adamus.session_format",
                  "adamus.datasets", "adamus.song_library", "adamus.song_analysis", "adamus.stems",
                  "adamus.realtime"),
-    "datasets": (*BASICS, "adamus.song_analysis", "adamus.stems"),
+    "datasets": (*BASICS, "adamus.song_analysis", "adamus.stems", "adamus.separation"),
 }  # fmt: skip
-# the songs are data too, as what is found in them and the names of their stems
+# the songs are data too, as what is found in them, the names of their stems and the stems
+# separated from them
 PART_OF_MODULE = {"protocol.py": "detection", "datasets.py": "datasets",
                   "song_library.py": "datasets", "song_analysis.py": "datasets",
-                  "stems.py": "datasets"}  # fmt: skip
+                  "stems.py": "datasets", "separation.py": "datasets"}  # fmt: skip
 
 
 @pytest.mark.parametrize("path", SOURCE_FILES, ids=named)
@@ -301,7 +302,10 @@ def test_every_file_with_tests_is_named_test_and_every_test_file_has_tests():
 
 # What reaches beyond this computer: only the setup downloads, once, what the program then
 # keeps; a session, the app and the analysis work offline.
-DOWNLOADS = {"focus_training.py"}  # the data the focus detector is trained on
+DOWNLOADS = {
+    "focus_training.py",  # the data the focus detector is trained on
+    "separation.py",  # the weights of the separation, as the first song is added
+}
 NETWORK_MODULES = ("urllib.request", "http.client", "requests", "httpx")
 APP_SOURCES = sorted((ROOT / "src" / "ui" / "AdaMus").rglob("*.swift"))  # not its tests
 

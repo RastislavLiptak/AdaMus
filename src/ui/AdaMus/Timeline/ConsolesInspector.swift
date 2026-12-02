@@ -61,8 +61,6 @@ struct ConsolesInspector: View {
 struct LogTable: View, Equatable {
     let lines: [ConsoleLine]
     let heard: Int
-    @State private var following = true
-    @State private var position = ScrollPosition(edge: .bottom)
 
     nonisolated static func == (one: LogTable, other: LogTable) -> Bool {
         one.heard == other.heard && one.lines == other.lines
@@ -78,37 +76,11 @@ struct LogTable: View, Equatable {
                     ForEach(rows) { LogRow(row: $0) }
                 }
             }
-            .scrollPosition($position)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .onScrollPhaseChange { old, new, context in
-                let geometry = context.geometry
-                let atEnd = Self.isAtEnd(
-                    offset: geometry.contentOffset.y, shown: geometry.containerSize.height,
-                    of: geometry.contentSize.height)
-                following = Self.follows(following, from: old, to: new, atEnd: atEnd)
-            }
-            .onChange(of: heard) {
-                // to the edge, not to the last line: the lines below the view are of heights only
-                // guessed, and a scroll to the last of them may stop short of the end
-                if following { position.scrollTo(edge: .bottom) }
-            }
-        }
-    }
-
-    /// Whether a scroll view shows the end of what it holds, as far as a point can be told.
-    nonisolated static func isAtEnd(offset: CGFloat, shown: CGFloat, of height: CGFloat) -> Bool {
-        offset + shown >= height - Metrics.hairline
-    }
-
-    /// Whether the log follows its newest lines. Only a person scrolling changes it: while they
-    /// scroll, it does not; once they let go, it follows if they left it at its end. The log's
-    /// own scrolls to its end, and new lines below the view, change nothing.
-    nonisolated static func follows(_ following: Bool, from old: ScrollPhase, to new: ScrollPhase, atEnd: Bool) -> Bool
-    {
-        switch new {
-        case .interacting, .decelerating: false
-        case .idle where old != .idle: atEnd
-        default: following
+            // at its end, while it is there, as what it holds grows: by new lines, and by lines
+            // measured once drawn, whose heights were only guessed (it opened at the end of the
+            // guess otherwise, many lines short of the newest); scrolled up, it stays
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
         }
     }
 }

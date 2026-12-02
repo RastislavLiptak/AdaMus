@@ -176,7 +176,11 @@ def dashboard_of(folder: Path, own_recording: Path | None, analysis_pending: boo
         return readable_dashboard(folder, own_recording, activity, pending)
     except UNREADABLE_PROBLEMS as problem:
         said = start_problem(activity) or why_unreadable(folder, problem)
+        try:
+            sections = [files_section(folder)]
+        except OSError:  # not even what lies in it can be read
+            sections = []
         return Dashboard(
             name=name, problem=said, pending=pending, summary=[],
-            failures=[], caution=None, highlights=[], song=None, sections=[files_section(folder)],
+            failures=[], caution=None, highlights=[], song=None, sections=sections,
         )  # fmt: skip

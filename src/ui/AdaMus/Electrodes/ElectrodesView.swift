@@ -3,40 +3,140 @@
 // what it records (scrolling when it is long) and a line from the name to its dot. On the
 // timeline, the name of an electrode's track opens a popover: the same head, still, turned to
 // that electrode, its name and what it records under it (HIG "Popovers"). Both draw the head the
-// same way (HeadRealityView); what is not in one of them is not made there at all.
+// same way (HeadView); what is not in one of them is not made there at all.
+import Metal
 import RealityKit
 import SwiftUI
 import simd
 
-/// The head drawn by RealityKit: made once, painted for the appearance, and, where it moves,
-/// advanced every frame.
-struct HeadRealityView: View {
+/// The head drawn by RealityKit, only when it changes: made once and painted for the appearance;
+/// drawn anew as SwiftUI updates it or its size changes; where it moves, advanced and drawn a
+/// frame at a time, for as long as ``frame`` says it moves, then left still.
+struct HeadView: NSViewRepresentable {
     let set: ElectrodeSet
     let dotRadius: Float
     /// What the head shows once it is made.
     let made: (HeadScene) -> Void
-    /// What a frame of so many seconds does to it; nil where it stays still.
-    var frame: ((HeadScene, Float) -> Void)?
+    /// What a frame of so many seconds does to it, and whether it moves on; nil where it stays still.
+    var frame: ((HeadScene, Float) -> Bool)?
+    /// Not read here: given, it makes SwiftUI update the view whenever the head is turned, chosen
+    /// on or pointed at.
+    var look: HeadTurner.Look?
     @Environment(\.colorScheme) private var scheme
-    @State private var scene: HeadScene?
-    @State private var frames: EventSubscription?
 
-    var body: some View {
-        RealityView { content in
-            guard let made = try? HeadScene(set: set, dotRadius: dotRadius) else { return }
-            made.paint(for: scheme)
-            self.made(made)
-            content.add(made.root)
-            content.add(made.camera)
-            if let frame {
-                frames = content.subscribe(to: SceneEvents.Update.self) { event in
-                    frame(made, Float(event.deltaTime))
-                }
-            }
-            scene = made
-        } update: { _ in
-            scene?.paint(for: scheme)
+    func makeNSView(context: Context) -> HeadCanvas {
+        HeadCanvas(set: set, dotRadius: dotRadius, made: made)
+    }
+
+    func updateNSView(_ canvas: HeadCanvas, context: Context) {
+        canvas.advance = frame
+        canvas.paint(for: scheme)
+        canvas.wake()
+    }
+}
+
+/// Where the head is drawn: a Metal layer RealityKit renders the scene into, when asked. Without
+/// either, it stays empty.
+final class HeadCanvas: NSView {
+    var advance: ((HeadScene, Float) -> Bool)?
+    private let drawn: (scene: HeadScene, renderer: RealityRenderer)?
+    /// The layer of the view, which it is drawn into.
+    private let metal = CAMetalLayer()
+    private var painted: ColorScheme?
+    /// Calls ``step`` once a frame of the display; paused while the head is still.
+    private var frames: CADisplayLink?
+    private var lastFrame: CFTimeInterval?
+
+    init(set: ElectrodeSet, dotRadius: Float, made: (HeadScene) -> Void) {
+        if let scene = try? HeadScene(set: set, dotRadius: dotRadius), let renderer = try? RealityRenderer() {
+            renderer.entities.append(contentsOf: [scene.root, scene.camera])
+            renderer.activeCamera = scene.camera
+            renderer.cameraSettings.colorBackground = .color(.clear)
+            made(scene)
+            drawn = (scene, renderer)
+        } else {
+            drawn = nil
         }
+        metal.device = MTLCreateSystemDefaultDevice()
+        metal.pixelFormat = .bgra8Unorm_srgb
+        metal.framebufferOnly = false  // RealityKit renders into it as into any texture
+        metal.isOpaque = false
+        super.init(frame: .zero)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func makeBackingLayer() -> CALayer { metal }
+
+    override func layout() {
+        super.layout()
+        fit()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        fit()
+    }
+
+    /// Out of its window, it lets go of its display link, which holds it; back in one, it goes on
+    /// as it was.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else {
+            frames?.invalidate()
+            frames = nil
+            return
+        }
+        fit()
+        wake()
+    }
+
+    func paint(for scheme: ColorScheme) {
+        guard scheme != painted else { return }
+        painted = scheme
+        drawn?.scene.paint(for: scheme)
+    }
+
+    /// Draw it as it is now; where it moves, frame after frame until it is still.
+    func wake() {
+        guard advance != nil, window != nil else { return draw() }
+        if frames == nil {
+            frames = displayLink(target: self, selector: #selector(step))
+            frames?.add(to: .main, forMode: .common)
+        }
+        frames?.isPaused = false
+    }
+
+    /// A frame: as long as the one before, but never longer than two, which a spring takes in a
+    /// step; a frame missed, or the time the view was hidden, would throw it.
+    @objc private func step(_ link: CADisplayLink) {
+        let seconds = lastFrame.map { min(link.timestamp - $0, 2 * link.duration) } ?? link.duration
+        lastFrame = link.timestamp
+        let moves = if let drawn, let advance { advance(drawn.scene, Float(seconds)) } else { false }
+        draw()
+        if !moves {
+            link.isPaused = true
+            lastFrame = nil
+        }
+    }
+
+    /// The drawing as large as the view, in the pixels of its display; drawn anew.
+    private func fit() {
+        let scale = window?.backingScaleFactor ?? 1
+        metal.contentsScale = scale
+        metal.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        draw()
+    }
+
+    private func draw() {
+        guard let drawn, metal.drawableSize.width > 0, metal.drawableSize.height > 0,
+            let drawable = metal.nextDrawable(),
+            let output = try? RealityRenderer.CameraOutput(.singleProjection(colorTexture: drawable.texture))
+        else { return }
+        nonisolated(unsafe) let shown = drawable
+        try? drawn.renderer.updateAndRender(deltaTime: 0, cameraOutput: output, onComplete: { _ in shown.present() })
     }
 }
 
@@ -128,11 +228,15 @@ struct TurningHead: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HeadRealityView(set: turner.set, dotRadius: Metrics.Head.dot) { scene in
-            turner.step(by: 0, in: scene)
-        } frame: { scene, seconds in
-            turner.step(by: seconds, in: scene)
-        }
+        HeadView(
+            set: turner.set, dotRadius: Metrics.Head.dot,
+            made: { turner.step(by: 0, in: $0) },
+            frame: { scene, seconds in
+                turner.step(by: seconds, in: scene)
+                return turner.moving
+            },
+            look: turner.look
+        )
         .onGeometryChange(for: CGSize.self) {
             $0.size
         } action: {
@@ -160,8 +264,7 @@ struct TurningHead: View {
 }
 
 /// For VoiceOver, a button on each dot that faces the viewer, where the dot is; the pointer goes
-/// through to the head under it. (Not accessibilityChildren on the head: with its size measured,
-/// it made SwiftUI build the RealityView anew, and the new one drew nothing.)
+/// through to the head under it.
 struct DotsForVoiceOver: View {
     let turner: HeadTurner
 
@@ -239,7 +342,7 @@ struct ElectrodePopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.Spacing.small) {
             if let point = HeadSpace.point(of: electrode) {
-                HeadRealityView(set: set, dotRadius: Metrics.Head.popoverDot) { scene in
+                HeadView(set: set, dotRadius: Metrics.Head.popoverDot) { scene in
                     scene.turn(HeadTurn.facing(simd_normalize(point)))
                     scene.show(chosen: electrode.name)
                     for other in set.placed where other.name != electrode.name {

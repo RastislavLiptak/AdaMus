@@ -1,8 +1,9 @@
 """The checklist run when the program starts, which the app shows as it goes.
 
 The checks run top to bottom; one that fails ends the program. What the program obtains
-itself (the focus detector) is made when it is missing: its output goes to a log in its
-folder, and then it is looked at again. The sources of a session (the headset, the datasets),
+itself is made when it is missing: the focus detector, its output going to a log in its folder,
+and then looked at again; the model that separates a song into its stems, downloaded, the check
+saying how far the download is. The sources of a session (the headset, the datasets),
 its song and the audio output it plays on are not checked here: the form of a new session
 offers them as they are when it is filled in (server/new_session.py).
 """
@@ -20,10 +21,13 @@ from adamus.detection.focus_detector import load_models
 from adamus.detection.focus_training import DATASET_URL
 from adamus.errors import AdamusError
 from adamus.machine import Machine
+from adamus.separation import MODEL_URL
 
 CONFIGURATION = "Configuration"
 STORAGE = "Storage"
 FOCUS_DETECTOR = "Focus detector"
+SEPARATION_MODEL = "Separation model"
+MEGABYTE = 1_000_000  # as macOS counts the size of a file
 
 # The states of a check.
 PENDING, RUNNING, PASSED, FAILED = "pending", "running", "passed", "failed"
@@ -37,6 +41,8 @@ HOW_TO_FIX = {
     STORAGE: "Start the program in a folder you can write to.",
     FOCUS_DETECTOR: "Read the log named above; the first training downloads its data from"
     f" {urlparse(DATASET_URL).hostname}, so it needs the internet.",
+    SEPARATION_MODEL: f"The model is downloaded from {urlparse(MODEL_URL).hostname} the first"
+    " time AdaMus starts, so it needs the internet.",
 }
 
 
@@ -70,7 +76,9 @@ class Preflight:
         self._machine = machine
         self._shown = shown
         self._activity_log = activity_log
-        self.checks = [Check(name) for name in (CONFIGURATION, STORAGE, FOCUS_DETECTOR)]
+        self.checks = [
+            Check(name) for name in (CONFIGURATION, STORAGE, FOCUS_DETECTOR, SEPARATION_MODEL)
+        ]
         self.config: Config | None = None
 
     def run(self) -> bool:
@@ -79,6 +87,7 @@ class Preflight:
         self._require(CONFIGURATION, self._configuration, [])
         self._require(STORAGE, self._storage, [])
         self._require(FOCUS_DETECTOR, self._focus_detector, [CONFIGURATION])
+        self._require(SEPARATION_MODEL, self._separation_model, [])
         return all(check.status == PASSED for check in self.checks)
 
     def _check(self, name: str) -> Check:
@@ -157,3 +166,19 @@ class Preflight:
         )  # fmt: skip
         people = len(load_models().raw["trained_on"]["people"])
         return ("trained: " if made else "") + f"{c.FOCUS_MODEL_PATH}, {people} people"
+
+    def _separation_model(self) -> str:
+        """The weights of the model that separates a song into its stems; downloaded when they
+        are missing or not the model's, the check saying how far, a percent at a time."""
+        check = self._check(SEPARATION_MODEL)
+        told: list[str] = []
+
+        def downloading(done: int, size: int) -> None:
+            detail = f"downloading {size // MEGABYTE} MB: {100 * done // size} %"
+            if detail != check.detail:
+                check.detail = detail
+                told.append(detail)
+                self._show()
+
+        weights = self._machine.obtain_separation_model(downloading)
+        return ("downloaded: " if told else "") + weights.name

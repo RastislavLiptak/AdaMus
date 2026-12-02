@@ -148,13 +148,25 @@ struct APIClient: Sendable, Equatable {
         return (Sound(url: sound(of: path), stems: stems), cover(of: path, song))
     }
 
-    // MARK: Drafts, where a song is changed
+    // MARK: A song added from a recording
 
-    /// A draft of the Stems file or the multitrack folder at ``path``, which the program
-    /// analyses: seconds.
-    func draft(ofFile path: String) async throws -> Song {
-        try await decoded("api/drafts", method: "POST", sending: try Self.encoder.encode(DraftOfFile(path: path)))
+    /// Begin adding the song in the recording at ``path``, which the program separates into its
+    /// stems and analyses in the background, minutes at times: how it goes is asked meanwhile.
+    func add(file path: String) async throws -> Adding {
+        try await decoded("api/adding", method: "POST", sending: try Self.encoder.encode(Recording(path: path)))
     }
+
+    /// How the song being added goes.
+    func adding() async throws -> Adding {
+        try await decoded("api/adding")
+    }
+
+    /// Stop the song being added: it ends where it can, nothing of it kept, as ``adding`` then says.
+    func cancelAdding() async throws {
+        _ = try await body("api/adding", method: "DELETE")
+    }
+
+    // MARK: Drafts, where a song is changed
 
     func draft(of song: Song.ID) async throws -> Song {
         try await decoded("api/songs/\(song)/draft", method: "POST")

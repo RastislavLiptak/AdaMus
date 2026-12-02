@@ -15,10 +15,10 @@ from adamus.realtime.song_player import SongPlayer, output_index
 from adamus.session_format import METER, METER_HZ, START, SWITCH
 from adamus.song_analysis import rest_of
 from adamus.song_library import Library
-from adamus.stems import STEMS_FILE
 from tests.support import stand_in_songs
 from tests.support.stand_in_outputs import stand_in_output
 from tests.support.stand_in_songs import SONG, place_song
+from tests.support.synthetic_songs import STEMS
 
 OUTPUT, OTHER = "Speakers", "Microphone"
 DEVICE_RATE = 48000
@@ -100,12 +100,12 @@ def test_how_each_stem_played_is_measured_beside_the_recording(player, tmp_path)
     player.start(tmp_path / "audio.wav", meter)
     StandInOutput.made[-1].ask(40)
     player.stop()
-    rows = np.fromfile(meter, dtype=np.float32).reshape(-1, len(STEMS_FILE), len(METER))
+    rows = np.fromfile(meter, dtype=np.float32).reshape(-1, len(STEMS), len(METER))
     assert len(rows) == 40 * BLOCK // (DEVICE_RATE // METER_HZ)  # every slice played
-    gains = dict(zip(STEMS_FILE, rows[-1, :, 2], strict=True))  # in the order of the song
+    gains = dict(zip(STEMS, rows[-1, :, 2], strict=True))  # in the order of the song
     rest = rest_of(stand_in_songs.analysis()).gains  # its bed: the bass and the other instruments
-    assert gains == pytest.approx({name: rest.get(name, 0.0) for name in STEMS_FILE})  # as it began
-    other, drums = (rows[:, STEMS_FILE.index(name)] for name in ("other", "drums"))
+    assert gains == pytest.approx({name: rest.get(name, 0.0) for name in STEMS})  # as it began
+    other, drums = (rows[:, STEMS.index(name)] for name in ("other", "drums"))
     assert np.all(other[:, 0] <= other[:, 1]) and other[:, 1].max() > 0
     assert np.all(drums[:, :2] == 0)
 

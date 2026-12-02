@@ -23,7 +23,7 @@ from adamus.realtime.song_mixer import (
 from adamus.session_format import JUMP, METER, METER_HZ, START, SWITCH, VOCALS_CHANGE
 from adamus.song_analysis import Analysis
 from adamus.song_library import FULL_SCALE
-from adamus.stems import STEMS_FILE
+from tests.support.synthetic_songs import STEMS
 
 RATE = 1000
 SECONDS = 20.0
@@ -36,11 +36,10 @@ PAUSES = [[0.0, 1.0], [3.0, 4.0], [12.0, 13.0], [19.0, 20.0]]
 LEVEL = FULL_SCALE // 2
 # How high each stem sounds (Hz): the bass and the other instruments, and the piano, low enough
 # to be the bed with the bass; the guitar not.
-REGISTER = {"drums": 3000.0, "percussion": 4000.0, "bass": 100.0, "other": 500.0, "piano": 800.0,
-            "guitar": 2000.0, "vocals": 2000.0}  # fmt: skip
-# How loud each sounds: the drums, percussion and vocals loud over the rest, which plays at full
-POWER = {"drums": 1.0, "percussion": 1.0, "vocals": 1.0, "bass": 0.1, "other": 0.1, "piano": 0.1,
-         "guitar": 0.1}  # fmt: skip
+REGISTER = {"drums": 3000.0, "bass": 100.0, "other": 500.0, "piano": 800.0, "guitar": 2000.0,
+            "vocals": 2000.0}  # fmt: skip
+# How loud each sounds: the drums and the vocals loud over the rest, which plays at full
+POWER = {"drums": 1.0, "vocals": 1.0, "bass": 0.1, "other": 0.1, "piano": 0.1, "guitar": 0.1}
 # The same song with a beat of 0.2 s, shorter than the vocals' slow fade, so that a switch can
 # come while they fade.
 QUICK = np.arange(START_S, END_S + 0.1, 0.2).tolist()
@@ -51,7 +50,7 @@ def frame(seconds: float) -> int:
     return round(seconds * RATE)
 
 
-def analysis(beats=None, jumps=None, pauses=PAUSES, unheard=None, names=STEMS_FILE, power=POWER,
+def analysis(beats=None, jumps=None, pauses=PAUSES, unheard=None, names=STEMS, power=POWER,
              gaps=None):  # fmt: skip
     """The song of these tests; its vocals stop between words only where they pause, unless
     ``gaps`` says where."""
@@ -78,7 +77,7 @@ def beat_power(beats, unheard, names, power):
     return found
 
 
-def stems_of(sounding=STEMS_FILE, level=LEVEL, names=STEMS_FILE, silent=None):
+def stems_of(sounding=STEMS, level=LEVEL, names=STEMS, silent=None):
     """The stems, those ``sounding`` at ``level``, ``silent`` saying where a stem is not."""
     stems = {name: np.full((frame(SECONDS), 2), level if name in sounding else 0, dtype=np.int16)
              for name in names}  # fmt: skip
@@ -88,10 +87,10 @@ def stems_of(sounding=STEMS_FILE, level=LEVEL, names=STEMS_FILE, silent=None):
     return stems
 
 
-def mixer(sounding=STEMS_FILE, seed=0, **given):
+def mixer(sounding=STEMS, seed=0, **given):
     level = given.pop("level", LEVEL)
     silent = given.pop("silent", None)
-    names = given.get("names", STEMS_FILE)
+    names = given.get("names", STEMS)
     stems = stems_of(sounding, level, names, silent)
     return Mixer(stems, RATE, analysis(**given), np.random.default_rng(seed))
 
@@ -107,7 +106,7 @@ def play(music, seconds, states=()):
     return np.array(out)
 
 
-def gains(seconds, states=(), names=STEMS_FILE, **given):
+def gains(seconds, states=(), names=STEMS, **given):
     """The gain of each stem over ``seconds`` of output."""
     return {name: play(mixer((name,), names=names, **given), seconds, states) * FULL_SCALE / LEVEL
             for name in names}  # fmt: skip
@@ -292,7 +291,7 @@ def test_a_switch_during_a_move_goes_back_from_where_the_gain_is():
 
 def test_the_song_never_ends_it_jumps_on_and_is_never_silent():
     heard = gains(2 * (END_S - START_S) + 1.0)
-    assert all(np.all(heard[name] == REST_GAINS[name]) for name in STEMS_FILE)
+    assert all(np.all(heard[name] == REST_GAINS[name]) for name in STEMS)
     jumped = [d for d in decisions([], END_S - START_S + 0.2) if d.kind == JUMP]
     assert jumped == [Decision(JUMP, c.REST, START_S)]  # back to its first beat
 
@@ -394,28 +393,28 @@ def test_beats_where_no_stem_of_rest_is_heard_are_never_played():
     assert music.jukebox.first == 0  # and the beats from 6 s are never reached
 
 
-def test_at_rest_a_song_of_any_stems_plays_its_bed_alone_and_one_without_vocals_too():
-    """The piano, the bass and the guitar are heard all along: they are its bed, the percussion
-    never; quiet under the percussion, they play at rest as in focus."""
-    names = ("piano", "percussion", "bass", "guitar")
+def test_at_rest_a_song_plays_its_bed_alone_whichever_stems_carry_it_and_without_vocals_too():
+    """The piano, the bass and the guitar are heard all along: they are its bed, the drums
+    never; quiet under the drums, they play at rest as in focus."""
+    names = ("piano", "drums", "bass", "guitar")
     heard = gains(3.0, [(1.2, c.FOCUS)], names=names, pauses=[])
-    assert at(heard, 0.5) == {"piano": 1.0, "percussion": 0.0, "bass": 1.0, "guitar": 1.0}
+    assert at(heard, 0.5) == {"piano": 1.0, "drums": 0.0, "bass": 1.0, "guitar": 1.0}
     assert at(heard, 2.5) == dict.fromkeys(names, 1.0)
 
 
 def test_each_stem_is_measured_as_it_played_slice_by_slice_in_the_order_of_the_song():
     music = mixer()
     play(music, 2.0, [(0.2, c.FOCUS)])
-    rows = music.measured().reshape(-1, len(STEMS_FILE), len(METER))
+    rows = music.measured().reshape(-1, len(STEMS), len(METER))
     assert len(rows) == 2.0 * METER_HZ and len(music.measured()) == 0  # taken once
-    drums = rows[:, STEMS_FILE.index("drums")]
+    drums = rows[:, STEMS.index("drums")]
     assert np.all(drums[:50, :2] == 0) and drums[-1, 2] == 1.0  # silent at rest, then in
     assert drums[-1, 1] == pytest.approx(LEVEL / FULL_SCALE)
 
 
 def test_the_meter_has_its_rows_a_second_whatever_the_rate_of_the_output():
     rate = 1050  # not a whole number of frames a row
-    stems = {name: np.full((4 * rate, 2), LEVEL, dtype=np.int16) for name in STEMS_FILE}
+    stems = {name: np.full((4 * rate, 2), LEVEL, dtype=np.int16) for name in STEMS}
     beats = np.arange(0.0, 4.0, BEAT_S).tolist()
     song = analysis(beats=beats, jumps=[[len(beats) - 2, 0, 1]], pauses=[])
     music = Mixer(stems, rate, song, np.random.default_rng(0))

@@ -21,8 +21,8 @@ from adamus.server.timeline import (
     severity_of,
 )
 from adamus.session_format import EVENT_MUSIC_START, METER, METER_HZ, log_time, read_jsonl
-from adamus.stems import STEMS_FILE
 from tests.support.finished_sessions import CONTEXT, FS, H, N
+from tests.support.synthetic_songs import STEMS
 
 ELECTRODES = list(c.DETECTOR_ELECTRODES)
 MARKED = "INFO adamus: a line the test wrote"
@@ -76,7 +76,7 @@ def test_each_stem_is_its_envelope_in_clips_where_it_played(tracks, played):
     meter = load_session_folder(played.directory).stem_meter()
     assert meter is not None
     meter = meter[1]
-    gains = meter[:, STEMS_FILE.index("drums"), METER.index("gain")]
+    gains = meter[:, STEMS.index("drums"), METER.index("gain")]
     shown = np.zeros(len(gains), dtype=bool)
     for clip in drums.clips:
         shown[round((clip.start_s - music.start_s) * METER_HZ) : round(
@@ -97,7 +97,7 @@ def test_a_stem_not_heard_for_a_while_has_no_clip_there_but_a_moment_does_not_cu
     meter = load_session_folder(copied).stem_meter()
     assert meter is not None
     meter = meter[1]
-    bass = STEMS_FILE.index("bass")
+    bass = STEMS.index("bass")
     sound = [METER.index("low"), METER.index("high")]
     meter[3 * METER_HZ : 5 * METER_HZ, bass, sound] = 0.0  # silent two seconds: not heard
     meter[7 * METER_HZ : 15 * METER_HZ // 2, bass, sound] = 0.0  # half a second: between notes

@@ -19,6 +19,7 @@ from adamus.server.api import Services, create_app
 from adamus.server.new_session import NewSession, PreflightResults
 from adamus.server.session_catalogue import SessionCatalogue
 from adamus.server.session_runner import SessionRunner
+from adamus.server.song_adder import SongAdder
 
 ANY_FREE_PORT = 0
 SERVER_START_S = 10.0  # the longest the server may take to listen
@@ -39,6 +40,7 @@ class ApiServer:
         self._machine = machine
         self._activity = activity
         self._runner = SessionRunner(machine, activity, app_gone)
+        self._adder = SongAdder(machine.library)
         self._server: uvicorn.Server | None = None
         self._thread: threading.Thread | None = None
         self._listening: socket.socket | None = None  # the port it answers on, held until it ends
@@ -50,6 +52,7 @@ class ApiServer:
             new_session=NewSession(self._preflight, self._machine, self._activity),
             runner=self._runner,
             library=self._machine.library,
+            adder=self._adder,
         )
         return self._start_server(services), services.token
 
@@ -58,7 +61,10 @@ class ApiServer:
         self._runner.serve()
 
     def close(self) -> None:
-        """Stop the server, also one that only partly started."""
+        """Stop the server, also one that only partly started, and a song being added, which
+        would otherwise be cut off in the GPU as the program ends."""
+        self._adder.cancel()
+        self._adder.wait(c.STOP_WAIT_S)
         if self._server is not None and self._thread is not None:
             self._server.should_exit = True
             self._thread.join(c.STOP_WAIT_S)

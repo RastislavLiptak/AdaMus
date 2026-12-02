@@ -29,11 +29,23 @@ private func song(_ id: String) -> String {
     """#
 }
 
-/// Ten seconds of silence in a file of its own: a sound a player plays on, unheard.
-func silence() throws -> URL {
+/// How adding a song goes, as the program says it: under way, or ended with ``draft`` or ``problem``.
+private func adding(done: Double? = nil, draft: String? = nil, problem: String? = nil, ended: Bool = false) -> String {
+    let told = done.map { "\($0)" } ?? "null"
+    let left = done == nil ? "null" : "90"
+    let made = draft.map(song) ?? "null"
+    let said = problem.map { "\"\($0)\"" } ?? "null"
+    return """
+        {"step": "Separating the stems", "done": \(told), "seconds_left": \(left), "ended": \(ended),
+         "draft": \(made), "problem": \(said)}
+        """
+}
+
+/// ``seconds`` of silence in a file of its own: a sound a player plays on, unheard.
+func silence(seconds: Double = 10) throws -> URL {
     let url = FileManager.default.temporaryDirectory.appending(path: "silence-\(UUID().uuidString).caf")
     let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
-    let frames = AVAudioFrameCount(8000 * 10)
+    let frames = AVAudioFrameCount(8000 * seconds)
     let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
     buffer.frameLength = frames  // zeros
     try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
@@ -105,6 +117,20 @@ struct WorkspaceTests {
         let workspace = Workspace(api: program.api)
         await workspace.load()
         #expect(workspace.sessions.map(\.id) == ["a", "b"] && workspace.listProblem == nil)
+    }
+
+    @Test func aNewSessionPausesWhatTheSessionChosenPlays() async throws {
+        let program = StubProgram()
+        program.answer("GET api/sessions", page(1, ["a"]))
+        let workspace = Workspace(api: program.api)
+        await workspace.load()
+        workspace.selection = "a"
+        let session = try #require(workspace.session)
+        defer { session.stop() }
+        session.music.play(Sound(url: try silence(), stems: []))
+        #expect(session.music.playing)
+        workspace.makeSession()
+        #expect(!session.music.playing && workspace.isMakingSession, "it would sound over the new one")
     }
 
     @Test func aChosenSessionThatIsGoneIsNoLongerChosen() async {
@@ -212,25 +238,69 @@ struct LibraryTests {
         #expect(library.songs.map(\.id) == ["a", "b"])
     }
 
-    @Test func aFileIsAnalysedIntoADraftAndOneRefusedSaysWhy() async throws {
+    @Test func aRecordingAddedIsFollowedUntilItsDraftIsReady() async throws {
         let (program, library) = await read()
-        program.answer("POST api/drafts", song("d1"))
-        program.answer("POST api/drafts", status: 422, #"{"detail": "notes.mp4 is not a Stems file."}"#)
-        await library.add(URL(filePath: "/music/one.stem.mp4"))
+        program.answer("POST api/adding", adding())
+        program.answer("GET api/adding", adding(done: 0.5))
+        program.answer("GET api/adding", adding(draft: "d1", ended: true))
+        await library.add(URL(filePath: "/music/one.mp3"))
         #expect(library.draft?.id == "d1" && library.draft?.of == nil && library.adding == nil)
-        await library.discard()
+        #expect(program.made("GET api/adding").count == 2, "asked again until it had ended")
+        let sent = try JSONSerialization.jsonObject(with: try #require(program.made("POST api/adding").first?.body))
+        #expect(sent as? [String: String] == ["path": "/music/one.mp3"])
+    }
+
+    @Test func aRecordingThatCannotBeAddedSaysWhy() async {
+        let (program, library) = await read()
+        program.answer("POST api/adding", adding())
+        program.answer("GET api/adding", adding(problem: "notes.mp4 is not a song.", ended: true))
+        program.answer("POST api/adding", status: 409, #"{"detail": "A song is being added already."}"#)
         await library.add(URL(filePath: "/music/notes.mp4"))
-        #expect(library.draft == nil && library.problem == "notes.mp4 is not a Stems file." && library.adding == nil)
-        let sent = try JSONSerialization.jsonObject(with: try #require(program.made("POST api/drafts").first?.body))
-        #expect(sent as? [String: String] == ["path": "/music/one.stem.mp4"])
+        #expect(library.draft == nil && library.problem == "notes.mp4 is not a song." && library.adding == nil)
+        await library.add(URL(filePath: "/music/one.mp3"))  // refused as it begins
+        #expect(library.problem == "A song is being added already." && library.adding == nil)
+    }
+
+    @Test func aSongCancelledWhileItIsAddedIsFollowedUntilStoppedAndWhatItMadeIsPutAside() async throws {
+        let (program, library) = await read()
+        program.answer("POST api/adding", adding())
+        program.answer("GET api/adding", adding(done: 0.5))
+        program.answer("GET api/adding", adding(draft: "d1", ended: true))  // made just before it stopped
+        program.answer("DELETE api/adding", status: 204, "")
+        program.answer("DELETE api/drafts/d1", status: 204, "")
+        let added = Task { await library.add(URL(filePath: "/music/one.mp3")) }
+        while library.adding?.how.done == nil { await Task.yield() }  // under way
+        await library.cancelAdding()
+        #expect(library.adding == nil && !library.canAdd, "another can be added once it has stopped")
+        await added.value
+        #expect(library.canAdd && library.draft == nil && library.problem == nil)
+        #expect(program.made("DELETE api/adding").count == 1 && program.made("DELETE api/drafts/d1").count == 1)
+    }
+
+    @Test func aSongFollowedNoMoreAsTheProgramDoesNotAnswerIsStoppedAndSaysWhy() async {
+        let (program, library) = await read()
+        program.answer("POST api/adding", adding())
+        program.answer("GET api/adding", status: 500, #"{"detail": "The program failed."}"#)
+        program.answer("DELETE api/adding", status: 204, "")
+        await library.add(URL(filePath: "/music/one.mp3"))
+        #expect(library.adding == nil && library.canAdd && library.problem == "The program failed.")
+        #expect(program.made("DELETE api/adding").count == 1)
+    }
+
+    @Test func howFarASongBeingAddedIsSaysHowMuchIsDoneAndAboutHowLongTheRestTakes() {
+        let english = Locale(identifier: "en_US")
+        #expect(SongAdding.howFar(done: nil, secondsLeft: nil, locale: english) == "Estimating time remaining…")
+        #expect(SongAdding.howFar(done: 0.42, secondsLeft: 125, locale: english) == "42% — About 2 minutes remaining")
+        #expect(SongAdding.howFar(done: 0.9, secondsLeft: 40, locale: english) == "90% — About 40 seconds remaining")
+        #expect(SongAdding.howFar(done: 0.99, secondsLeft: 0.2, locale: english) == "99% — Almost done")
     }
 
     @Test func aDraftKeptIsASongOfTheLibrarySelectedAsItWasCalled() async throws {
         let (program, library) = await read(songPage())
-        program.answer("POST api/drafts", song("d1"))
+        program.answer("POST api/adding", adding(draft: "d1", ended: true))
         program.answer("POST api/drafts/d1/keep", song("one"))
         program.answerFromNow("GET api/songs", songPage(song("one")))
-        await library.add(URL(filePath: "/music/one.stem.mp4"))
+        await library.add(URL(filePath: "/music/one.mp3"))
         try await library.keep(title: "One", artist: "", picture: URL(filePath: "/pictures/front.png"))
         #expect(library.draft == nil && library.songs.map(\.id) == ["one"] && library.selection == "one")
         let sent = try JSONSerialization.jsonObject(
@@ -347,6 +417,16 @@ struct SessionModelTests {
         session.music.play(sound)
         session.stop()
         #expect(!session.music.playing && session.music.time == 0, "another session chosen, it stops")
+    }
+
+    @Test func aTimelineThatCannotBeReadSaysWhy() async throws {
+        let program = StubProgram()
+        program.answer("GET api/sessions/a/timeline", status: 404, #"{"detail": "No timeline of a."}"#)
+        let session = SessionModel(api: program.api, summary: SessionSummary(id: "a", name: "Session a"))
+        defer { session.stop() }
+        session.part = .timeline
+        try await StubProgram.until("the problem is said") { session.timelineProblem != nil }
+        #expect(session.timelineProblem == "No timeline of a." && session.timeline == nil)
     }
 
     @Test func aDashboardThatCannotBeReadSaysWhy() async throws {

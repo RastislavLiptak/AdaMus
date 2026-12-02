@@ -125,8 +125,11 @@ struct CheckRow: View {
                 status
             }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(check.status.spoken)
+        // read as one, its status too: combined, a row of a form gave its name only, and no value
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            [check.name, check.status.spoken, check.fix ?? "", check.detail].filter { !$0.isEmpty }
+                .joined(separator: ", "))
     }
 
     @ViewBuilder private var status: some View {

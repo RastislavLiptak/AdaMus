@@ -181,8 +181,10 @@ struct RealProgramTests {
         await library.discard()
         await library.load()
         #expect(library.songs.first { $0.id == song.id } == song)
-        // a sound that is no Stems file is refused, as the program says why
-        await library.add(try silence())
+        // a file whose sound macOS cannot read is refused, as the program says why
+        let notes = FileManager.default.temporaryDirectory.appending(path: "notes-\(UUID().uuidString).mp3")
+        try Data("not a song".utf8).write(to: notes)
+        await library.add(notes)
         #expect(library.draft == nil && library.problem?.contains("is not a song") == true)
         // kept under another title and artist, then given back as it was
         await library.edit(song.id)

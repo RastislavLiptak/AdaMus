@@ -15,8 +15,10 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "beat-this==1.1.0",  # the beats and bars of a song, where the music can jump
     "brainflow==5.24.0",
+    "bs-roformer-infer==0.1.5",  # separates a recording of a song into its stems
     "fastapi==0.162.0",
     "librosa==1.0.0",
+    "ml-collections==1.1.0",  # the configuration of the separation, as its package reads it
     "numpy==2.3.5",
     "pydantic==2.14.3",
     "pyyaml==6.0.3",
@@ -24,7 +26,7 @@ dependencies = [
     "sounddevice==0.5.6",  # plays the music of a session on the chosen output
     "soundfile==0.14.0",
     "tinytag==2.3.2",  # the title and the picture a song file carries
-    "torch==2.15.0",  # what Beat This! runs on
+    "torch==2.15.0",  # what Beat This! and the separation run on
     "uvicorn==0.54.0",
 ]
 

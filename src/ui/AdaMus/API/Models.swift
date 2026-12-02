@@ -398,6 +398,19 @@ struct DraftKept: Encodable, Sendable {
     let picture: String?
 }
 
-struct DraftOfFile: Encodable, Sendable {
+/// A recording of a song on this computer, which is added to the library.
+struct Recording: Encodable, Sendable {
     let path: String
+}
+
+/// How adding a song from a recording goes: the step it is at, as it is shown; how much of it is
+/// done (0 to 1) and the seconds the rest takes, once the program can tell them; once it has
+/// ended, the draft of the song, or why there is none (cancelled, neither).
+struct Adding: Decodable, Equatable, Sendable {
+    let step: String
+    let done: Double?
+    let secondsLeft: Double?
+    let ended: Bool
+    let draft: Song?
+    let problem: String?
 }

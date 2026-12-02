@@ -264,6 +264,49 @@ struct HeadTurnerTests {
         #expect(turner.chosen == nil && turner.shown == nil && turner.shownPoint == nil)
     }
 
+    /// Its view draws it frame after frame only while it moves.
+    @Test func theHeadIsStillOnceItHasTurnedAndItsDotsHaveEased() throws {
+        let (turner, scene) = try turner()
+        turner.step(by: 0, in: scene)
+        #expect(!turner.moving, "as it opens, nothing moves")
+        turner.choose("AF8")
+        #expect(turner.moving, "it turns")
+        settle(turner, in: scene)
+        #expect(!turner.moving, "turned, the other dots dimmed")
+        let look = turner.look
+        turner.step(by: 1 / 120, in: scene)
+        #expect(turner.look == look, "still, it looks the same frame after frame")
+        let other = try #require(SmallHead.set.placed.first { $0.name != "AF8" && turner.point(of: $0.name) != nil })
+        turner.hover(at: turner.point(of: other.name))
+        #expect(turner.hovered == other.name && turner.moving, "the dot under the pointer lights up")
+        for _ in 0..<120 { turner.step(by: 1 / 120, in: scene) }  // a second: a few times its fade
+        #expect(!turner.moving, "and is lit in full, not ever nearer to it")
+        turner.hover(at: nil)
+        #expect(turner.moving, "the pointer gone, it dims again")
+        settle(turner, in: scene)
+        turner.choose(nil)
+        #expect(turner.moving, "none chosen, the dots light up again")
+        settle(turner, in: scene)
+        #expect(!turner.moving)
+    }
+
+    @Test func aDragLeavesTheHeadStillWhereItTurnedIt() throws {
+        let (turner, scene) = try turner()
+        turner.step(by: 0, in: scene)
+        let look = turner.look
+        turner.drag(to: CGSize(width: 20, height: 0))
+        #expect(turner.look != look && !turner.moving)
+    }
+
+    @Test func withReduceMotionTheHeadIsStillAfterOneFrame() throws {
+        let (turner, scene) = try turner()
+        turner.reduceMotion = true
+        turner.choose("TP9")
+        #expect(turner.moving, "the dots are yet to dim")
+        turner.step(by: 0, in: scene)
+        #expect(!turner.moving)
+    }
+
     @Test func withReduceMotionTheHeadTurnsAtOnce() throws {
         let (turner, _) = try turner()
         turner.reduceMotion = true
