@@ -55,6 +55,15 @@ class TestTheRealMachine:
         assert devices.source.playback_file == (recording / "eeg.csv").resolve()
 
 
+def test_the_separation_model_is_obtained_telling_how_far_its_download_is(monkeypatch):
+    told = []
+    monkeypatch.setattr(the_computer, "obtained_weights", lambda downloading: told.append(
+        downloading) or Path("models/separation/weights.ckpt"))  # fmt: skip
+    downloading = object()
+    obtained = the_computer.Machine().obtain_separation_model(downloading)  # type: ignore[arg-type]
+    assert obtained == Path("models/separation/weights.ckpt") and told == [downloading]
+
+
 class TestTrainingOfTheFocusDetector:
     """The real machine trains the models into their folder, its output going to a log."""
 
@@ -72,6 +81,8 @@ class TestTrainingOfTheFocusDetector:
         assert calls == [c.FOCUS_DETECTOR_DIR] == [Path("models/focus_detector")]
         assert log_file == c.FOCUS_DETECTOR_DIR / "setup.log"
         assert log_file.read_text() == "Experiment_1/Person01 read"
+        the_computer.Machine().train_focus_detector()  # again, into the folder made the first time
+        assert len(calls) == 2
 
     def test_whatever_stops_the_training_goes_into_the_log(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)

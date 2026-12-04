@@ -39,8 +39,11 @@ def processes_for(memory_each: int, processors: int, memory: int, *, alone: bool
 
 
 def processes_here(memory_each: int, *, alone: bool = False) -> int:
-    """processes_for on this computer."""
-    return processes_for(memory_each, os.cpu_count() or 1, memory_of_the_computer(), alone=alone)
+    """processes_for on this computer, of the processors this process may use: on Linux, as
+    on a computing cluster, a job is given some of them."""
+    given = getattr(os, "sched_getaffinity", None)  # on Linux only
+    processors = len(given(0)) if given is not None else os.cpu_count() or 1
+    return processes_for(memory_each, processors, memory_of_the_computer(), alone=alone)
 
 
 def _receive(shared: Any) -> None:
@@ -57,10 +60,12 @@ def spread[T, R](
 ) -> list[R]:
     """``work`` done on every item in processes of their own, the results in the order of the
     items. ``work`` lies at the top of a module, as a spawned process imports it from there."""
+    if not items:
+        return []
     count = min(len(items), processes_here(memory_each))
     # A pool that ends, its processes too, at once when the work is interrupted: the end of the
     # app does not wait for a training of minutes.
     with multiprocessing.get_context("spawn").Pool(
-        max(1, count), initializer=_receive, initargs=(shared,)
+        count, initializer=_receive, initargs=(shared,)
     ) as pool:
         return pool.map(work, items)

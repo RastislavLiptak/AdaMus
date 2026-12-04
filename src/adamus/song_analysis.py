@@ -196,11 +196,17 @@ def analyse(mixture: np.ndarray, stems: dict[str, np.ndarray]) -> Analysis:
         power={name: beat_powers(stem, ANALYSIS_RATE, beats) for name, stem in stems.items()},
     )
     if part_carried(analysis, list(stems)) is None:  # the last resort: it plays on from a start
-        runs = quiet_runs(~rest_heard(analysis, list(stems)), 0.0, 1.0)  # where it sounds whole
-        first, end = max(runs, key=lambda run: run[1] - run[0], default=(0, 0))
-        if end - first > 1:
-            analysis.jumps.append([end - 1, first, 0])
+        analysis.jumps.extend(back_to_start(rest_heard(analysis, list(stems))))
     return analysis
+
+
+def back_to_start(whole: np.ndarray) -> list[list[int]]:
+    """The jump of the last resort: from the last beat of the longest run of beats where the
+    song sounds ``whole`` to the first, the vocals out; none for a run of one beat, which would
+    play on in itself."""
+    runs = quiet_runs(~whole, 0.0, 1.0)
+    first, end = max(runs, key=lambda run: run[1] - run[0], default=(0, 0))
+    return [[end - 1, first, 0]] if end - first > 1 else []
 
 
 def register_of(mono: np.ndarray, rate: int) -> float:
@@ -224,8 +230,15 @@ def beat_powers(mono: np.ndarray, rate: int, beats: np.ndarray) -> list[float]:
 
 
 def k_weighted(mono: np.ndarray, rate: int) -> np.ndarray:
-    """``mono`` weighted as ITU-R BS.1770 weighs loudness: a high shelf, then a high pass, each a
-    biquad (Bristow-Johnson's), as pyloudnorm builds them for any rate."""
+    """``mono`` weighted as ITU-R BS.1770 weighs loudness (k_filters)."""
+    shelf, high_pass = k_filters(rate)
+    return np.asarray(lfilter(*high_pass, lfilter(*shelf, mono)))
+
+
+def k_filters(rate: int) -> tuple[tuple[list[float], list[float]], ...]:
+    """How ITU-R BS.1770 weighs loudness at ``rate``: a high shelf, then a high pass, each a
+    biquad (Bristow-Johnson's) as pyloudnorm builds them for any rate, its numerator and
+    denominator."""
     shelf_hz, shelf_q, level = K_SHELF
     pass_hz, pass_q = K_HIGH_PASS
     w, a = 2 * np.pi * shelf_hz / rate, np.sin(2 * np.pi * shelf_hz / rate) / (2 * shelf_q)
@@ -238,7 +251,7 @@ def k_weighted(mono: np.ndarray, rate: int) -> np.ndarray:
     w = 2 * np.pi * pass_hz / rate
     a, cos = np.sin(w) / (2 * pass_q), np.cos(w)
     high_pass = ([(1 + cos) / 2, -(1 + cos), (1 + cos) / 2], [1 + a, -2 * cos, 1 - a])
-    return np.asarray(lfilter(*high_pass, lfilter(*shelf, mono)))
+    return shelf, high_pass
 
 
 def present_in(mixture: np.ndarray, stems: dict[str, np.ndarray], rate: int) -> list[str]:
@@ -331,7 +344,7 @@ def rest_heard(analysis: Analysis, carrying: list[str]) -> np.ndarray:
     together = np.sum([analysis.power[name] for name in carrying], axis=0)
     power = uniform_filter1d(together, THIN_BEATS, mode="nearest")
     if not np.any(power > 0):
-        return power > 0
+        return np.zeros(len(power), dtype=bool)
     return power >= np.median(power[power > 0]) * THIN
 
 
@@ -346,7 +359,7 @@ def part_carried(analysis: Analysis, carrying: list[str]) -> np.ndarray | None:
         (np.ones(len(after)), ([a for a, _ in after], [b for _, b in after])), shape=(count, count)
     )
     _, part = connected_components(found, directed=True, connection="strong")
-    sizes = np.bincount(part[playable], minlength=part.max() + 1)
+    sizes = np.bincount(part[playable])
     if sizes.max(initial=0) < 2:
         return None
     return np.flatnonzero(part == np.argmax(sizes))
@@ -434,7 +447,7 @@ def sync(features: np.ndarray, frames: np.ndarray) -> np.ndarray:
     the one the next begins at: their median."""
     last = features.shape[1] - 1
     begins = np.minimum(frames[:-1], last)
-    ends = np.maximum(np.minimum(frames[1:], last + 1), begins + 1)
+    ends = np.maximum(frames[1:], begins + 1)  # up to the last frame, however far past it
     return np.stack(
         [np.median(features[:, a:b], axis=1) for a, b in zip(begins, ends, strict=True)], axis=1
     )
@@ -474,11 +487,8 @@ def around(apart: np.ndarray) -> np.ndarray:
 def bar_place(beats: np.ndarray, downbeats: np.ndarray) -> np.ndarray:
     """Which beat of its bar each beat is (0 on a downbeat); -1 before the first downbeat. A
     downbeat is the beat it falls on, within half a beat: none past the beats."""
-    down = np.zeros(len(beats), dtype=bool)
-    if len(beats) > 1:
-        half = np.median(np.diff(beats)) / 2
-        nearest = np.abs(beats[:, None] - downbeats[None, :])
-        down = (nearest.min(axis=1, initial=np.inf) < half) if len(downbeats) else down
+    half = np.median(np.diff(beats)) / 2  # a song has many beats: LEAST_BEATS at least
+    down = np.abs(beats[:, None] - downbeats[None, :]).min(axis=1, initial=np.inf) < half
     place = np.full(len(beats), -1)
     last = None
     for index, first in enumerate(down):

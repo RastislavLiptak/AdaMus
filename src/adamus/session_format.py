@@ -72,6 +72,7 @@ class EventFields(TypedDict, total=False):
     marker: int  # BLOCK_START
     dropouts: int  # MUSIC_END: blocks the output played before they were ready
     rest: dict[str, float]  # MUSIC_START: how loud the stems its song plays at rest play there
+    makeup: float  # MUSIC_START: how much its bed is raised, occluded at rest (realtime.occlusion)
     where: str  # ERROR
     message: str  # ERROR
 
@@ -90,10 +91,13 @@ START, SWITCH, VOCALS_CHANGE, JUMP = "start", "switch", "vocals", "jump"
 MUSIC_STARTS = REST  # the state the music follows until it is told another
 MUSIC_LOG = "music %s %s at %s of the song"  # what it did, the state it followed, where in it
 SECONDS_PER_MINUTE = 60
-# The levels of each stem as it played, in stems.f32: METER_HZ rows a second from the start of
-# the music, each of these for every stem of the song in its order, as float32.
+# The levels of each stem as it played, before the music was occluded, in stems.f32: METER_HZ rows
+# a second from the start of the music, each of these for every stem of the song in its order, as
+# float32.
 METER_HZ = 100
 METER = ("low", "high", "gain")  # its lowest and highest sample, and its gain at the end
+# How occluded the music was (realtime.occlusion) in occlusion.f32: a float32 for each row of
+# stems.f32, at its end, from 0 (unoccluded) to 1 (fully occluded).
 
 
 class SessionFacts(TypedDict):

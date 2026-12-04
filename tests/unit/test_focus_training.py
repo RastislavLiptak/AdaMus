@@ -228,6 +228,27 @@ class TestOnePerson:
         assert 3 * 12 <= (states == 0).sum() <= 3 * 13
         assert set(np.unique(states)) == {-1, 0, 1}
 
+    def test_a_step_is_of_a_block_once_its_window_back_from_its_last_sample_lies_in_it(
+        self, tmp_path
+    ):
+        """One block begins 3 ms after the window of a step begins, another 3 ms before: were
+        the steps a sample (4 ms) later or earlier, the first or the second would be of it."""
+        folder = tmp_path / "Experiment_1" / "Person10"
+        folder.mkdir(parents=True)
+        write_eeg(folder, 60.0)
+        _signal, _hole, first = train.signal_of(folder)
+        steps = train.Steps.at(c.DETECTOR_FS)
+
+        def window_begins(k):
+            return first + (steps.end(k) - 1) / c.DETECTOR_FS - c.WINDOW_S - START
+
+        after, before = 30, 80
+        blocks = [(window_begins(after) + 0.003, 5), (window_begins(before) - 0.003, 5)]
+        write_log(folder, [("NoMusic", n + 1, s, letters) for n, (s, letters) in enumerate(blocks)])
+        states = train.person_steps(folder)["states"]
+        assert (states[after], states[after + 1]) == (-1, 1)
+        assert states[before - 1] != 1 and states[before] == 1
+
     def test_a_step_every_hop_from_the_first_whole_context_to_the_end(self, people):
         root, steps, _read = people
         signal, _hole, _first = train.signal_of(root / "Experiment_1" / "Person01")

@@ -4,11 +4,11 @@ everything the session holds between those two moments, as one JSON document.
 It reads without the window: the session and where its folder is, the part in the time of the
 timeline (as the app shows it too) and in samples, a summary of the part, then its data: the
 blocks of the protocol over it, every step of the detector in it, the music and the state it
-was told to follow, how loud each stem of its song played and when it did, every electrode,
-the lines of the log (what the music did among them), the events, the configuration the session
-ran with and its files. Times are seconds of the timeline: 0 is the first sample
-of EEG. A table is its columns and its rows; a list of numbers stays on one line, so that it
-reads as a table.
+was told to follow, how loud each stem of its song played and when it did, how occluded it was,
+every electrode, the lines of the log (what the music did among them), the events, the
+configuration the session ran with and its files. Times are seconds of the timeline: 0 is the
+first sample of EEG. A table is its columns and its rows; a list of numbers stays on one line,
+so that it reads as a table.
 """
 
 import json
@@ -29,6 +29,7 @@ from adamus.server.api_models import (
     ClipTrack,
     Console,
     ConsoleLine,
+    CurveTrack,
     EnvelopeTrack,
     SignalTrack,
     Track,
@@ -37,6 +38,7 @@ from adamus.server.dashboard_sections import caution_of, trained_on
 from adamus.server.timeline import (
     LOG,
     MUSIC,
+    OCCLUSION,
     SessionTracks,
     step_times,
     told_spans,
@@ -55,7 +57,8 @@ SPREAD = (np.min, np.max, np.std)  # of the samples of an electrode in the part
 SAMPLE_0_LINE = 2  # of eeg.csv: its first line names the electrodes
 FILES = (
     c.FILE_TICKS, c.FILE_FILTERED, c.FILE_RAW, c.FILE_EVENTS, c.FILE_LOG,
-    c.FILE_AUDIO, c.FILE_STEMS, c.SONG_DIR, c.FILE_META, c.FILE_METRICS, c.FILE_CONFIG,
+    c.FILE_AUDIO, c.FILE_STEMS, c.FILE_OCCLUSION, c.SONG_DIR, c.FILE_META, c.FILE_METRICS,
+    c.FILE_CONFIG,
 )  # fmt: skip  # the song: a folder
 STEP_COLUMNS = [
     "k", "end_s", "t_eeg", "block_index", "block_label", "full_window", "valid", "f", "f_held",
@@ -309,6 +312,15 @@ def music_data(
         for clip in stem.clips
         if overlaps(clip.start_s, clip.end_s, start_s, end_s)
     ])  # fmt: skip
+    curves = (track for track in all_tracks(tracks) if isinstance(track, CurveTrack))
+    occlusion = next((track for track in curves if track.id == OCCLUSION), None)
+    if occlusion is not None:
+        data["occlusion"] = table(["from_s", "to_s", "occlusion"], [
+            [rounded(max(step.start_s, start_s), SECONDS), rounded(min(step.end_s, end_s), SECONDS),
+             rounded(step.value, CHANCE)]
+            for step in occlusion.steps
+            if overlaps(step.start_s, step.end_s, start_s, end_s)
+        ])  # fmt: skip
     return data
 
 

@@ -38,7 +38,7 @@ def test_folder_is_named_by_the_local_start_time_then_the_session_name():
 
 @pytest.mark.parametrize(
     "name",
-    ["S01", "Karel Jedlička 8", "měření; ráno", "a.b", "日本語", "x" * 50, " ok ", "a~b"],
+    ["S01", "Karel Jedlička 8", "měření; ráno", "a.b", "日本語", "x" * 50, " ok ", "a~b", "~"],
 )
 def test_a_session_may_be_called_by_any_text_a_folder_can_be_named_by(name):
     assert is_session_name(name)

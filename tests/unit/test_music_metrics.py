@@ -94,6 +94,16 @@ class TestSongHeard:
     def test_a_session_without_its_log_says_nothing_of_its_music(self, folder):
         assert folder([]).music_moves() == []
 
+    def test_a_log_with_bytes_that_are_no_text_is_read_all_the_same(self, folder):
+        """A library may write anything into adamus.log, and a session cut short may end it in
+        the middle of a character: what the music did is read from it all the same."""
+        session = folder([], [event("MUSIC_START", 100.0)])
+        said = MUSIC_LOG % ("start", "rest", song_place(10.0))
+        line = f"{log_time(100.0)} INFO adamus.realtime.session: {said}\n".encode()
+        half_a_character = "č".encode()[:1]
+        (session.directory / c.FILE_LOG).write_bytes(b"\xff\xfe\n" + line + half_a_character)
+        assert session.music_moves() == [(pytest.approx(100.0), "start", pytest.approx(10.0))]
+
 
 # The state the music is told, step by step (half a second each, from the start of the music):
 # focus at 2 s, rest at 10 s, focus at 15 s told back at 15.5 s, before the music followed it.
@@ -126,17 +136,22 @@ def loud_where(focus, after_s, seconds=SECONDS, quiet=0.1, loud=0.5):
     return np.where(told == 1, loud, quiet).astype(np.float32)
 
 
-@pytest.fixture
-def session(folder):
-    """The music, told TOLD, step by step from its start."""
-    ticks = [tick(k, block=2, f=f) for k, f in enumerate(TOLD)]
+def music_told(folder, told):
+    """A session whose music was told ``told`` (f of each step), step by step from its start."""
+    ticks = [tick(k, block=2, f=f) for k, f in enumerate(told)]
     began = ticks[0]["t_sent"]
     assert began is not None
     music = [
         event("MUSIC_START", began, rest=REST),
-        event("MUSIC_END", began + SECONDS, dropouts=0),
+        event("MUSIC_END", began + len(told) * c.HOP_S, dropouts=0),
     ]
     return folder(ticks, music)
+
+
+@pytest.fixture
+def session(folder):
+    """The music, told TOLD, step by step from its start."""
+    return music_told(folder, TOLD)
 
 
 class TestToldChanges:
@@ -183,6 +198,27 @@ class TestMusicResponse:
         played(at_rest, {})
         assert metrics.music_response_times(at_rest) == []
 
+    def test_music_that_follows_within_a_row_of_its_meter_takes_that_row(self, session):
+        """Every stem at focus by the end of the first row after focus was told at 2 s, and at
+        rest by the end of the first row after rest was told at 10 s."""
+        at_once = [(2.01, 1.0), (10.01, 0.0)]
+        played(session, {"drums": at_once, "vocals": at_once})
+        assert metrics.music_response_times(session) == pytest.approx([0.01, 0.01])
+
+    def test_music_that_began_to_follow_a_change_told_back_is_timed_on_its_way_back(self, session):
+        """Focus told at 15 s and rest at 15.5 s: the drums began to rise in the last row before
+        rest was told, so the music no longer played at rest, and it is back at rest at 16 s."""
+        played(session, {"drums": [(15.495, 0.5), (16.0, 0.0)]})
+        assert metrics.music_response_times(session) == pytest.approx([0.5])
+
+    def test_a_change_told_as_the_music_began_is_not_timed(self, folder):
+        """Focus told the moment the music began: no row of its meter shows what it played
+        before, so how long it took is not known. The rest told at 10 s is timed."""
+        session = music_told(folder, [1.0] * 20 + [0.0] * 20)
+        followed = [(1.0, 1.0), (10.6, 0.0)]
+        played(session, {"drums": followed, "vocals": followed})
+        assert metrics.music_response_times(session) == pytest.approx([0.6])
+
     def test_none_without_the_meter_of_the_stems_or_the_song(self, session):
         assert metrics.music_response_times(session) == []  # no song
         played(session, {})
@@ -224,6 +260,41 @@ class TestMusicFollowing:
         at_rest = [tick(k, block=2, f=0.0) for k in range(len(TOLD))]
         quiet = folder(at_rest, session.events)
         assert metrics.music_following(quiet, loud_where(TOLD, 0.0), RATE, 0.0) is None
+
+    def test_the_music_counts_from_the_step_it_began_on(self, folder):
+        """Rest was told only as the music began, focus from the next step on: that one step of
+        rest is what the focus is compared with."""
+        told = [0.0] + [1.0] * 39
+        session = music_told(folder, told)
+        found = metrics.music_following(session, loud_where(told, 0.0), RATE, 0.0)
+        assert found is not None and found["auc"] == 1.0
+
+    def test_none_when_the_music_was_told_focus_as_it_began_and_never_rest(self, folder):
+        """There is no step of rest to compare the focus with."""
+        told = [1.0] * 40
+        session = music_told(folder, told)
+        assert metrics.music_following(session, loud_where(told, 0.0), RATE, 0.0) is None
+
+    def test_the_rise_and_fall_needs_two_spans_of_five_seconds(self, session):
+        """Music of five seconds is a single span of MACRO_S: whether it rose with the control is
+        not known. Half a second more makes two, and it rose with it."""
+        assert TOLD[:11] == [0.0] * 4 + [1.0] * 7  # focus told at 2 s
+        for seconds, rose in ((5.0, None), (5.5, 1.0)):
+            music = loud_where(TOLD, 0.0, seconds=seconds)
+            found = metrics.music_following(session, music, RATE, 0.0)
+            assert found is not None and found["r"] == rose and found["auc"] == 1.0
+
+    def test_a_control_that_turns_within_five_seconds_neither_rises_nor_falls_over_them(
+        self, folder
+    ):
+        """Focus and rest by turns, 2.5 s each: over every MACRO_S the control is the same, so
+        whether the music rose and fell with it is not known; whether a step of focus was louder
+        than one of rest still is."""
+        told = ([0.0] * 5 + [1.0] * 5) * 4
+        unrelated = np.random.default_rng(2).integers(0, 2, len(told)).astype(float)
+        session = music_told(folder, told)
+        found = metrics.music_following(session, loud_where(unrelated, 0.0), RATE, 0.0)
+        assert found is not None and found["r"] is None and isinstance(found["auc"], float)
 
     def test_music_that_never_changes_does_not_rise_with_the_control(self, session):
         found = metrics.music_following(session, loud_where(TOLD, 0.0, loud=0.1), RATE, 0.0)

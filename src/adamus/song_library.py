@@ -98,10 +98,10 @@ def decode(path: Path, rate: int, dtype: Literal["float32", "int16"] = "float32"
             "afconvert", "-f", "WAVE", "-d", f"LEI16@{rate}", "-c", str(CHANNELS), str(path),
             str(wav),
         ]  # fmt: skip
-        done = subprocess.run(command, capture_output=True, text=True, check=False)
+        done = subprocess.run(command, capture_output=True, check=False)
         if done.returncode != 0:
             raise AdamusError(f"{path.name}: macOS cannot read it as sound")
-        audio, _ = soundfile.read(wav, dtype=dtype, always_2d=True)
+        audio, _ = soundfile.read(wav, dtype=dtype)  # two channels, as afconvert writes it
     return audio
 
 
@@ -248,7 +248,7 @@ def recording_of(path: Path, folder: Path, told: Told) -> Added:
 
 def store(path: Path, sound: np.ndarray) -> None:
     """``sound`` [frames x 2], as an Apple Lossless file at STORED_RATE: macOS encodes it."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(exist_ok=True)  # the stems in the folder of their song
     with tempfile.TemporaryDirectory() as folder:
         wav = Path(folder) / PLAIN
         soundfile.write(wav, sound, STORED_RATE, STORED_SAMPLES)
@@ -396,7 +396,7 @@ class Library:
 def kept_in(root: Path, name: str, kind: str) -> Path:
     """The folder ``name`` of a song or a draft in ``root``: never one outside it."""
     folder = root / name
-    named = name.strip(" .") != "" and "/" not in name and not name.startswith(".")
+    named = name != "" and "/" not in name and not name.startswith(".")  # nor . or ..
     if not named or not (folder / c.FILE_SONG).is_file():
         raise AdamusError(f"{name}: no such {kind}")
     return folder

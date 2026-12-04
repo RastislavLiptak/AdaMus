@@ -19,6 +19,7 @@ from adamus.server.timeline import (
     session_log,
     session_tracks,
     severity_of,
+    shown_value,
 )
 from adamus.session_format import EVENT_MUSIC_START, METER, METER_HZ, log_time, read_jsonl
 from tests.support.finished_sessions import CONTEXT, FS, H, N
@@ -48,19 +49,23 @@ def console(tracks, title):
 
 def test_the_tracks_in_their_order_in_their_groups(tracks, played):
     """The music on top, how it was steered faded behind it; under it each of its stems, in a
-    group of their own; then how focus was found, under the blocks it was asked for in; then
-    every electrode the source recorded, in the order of its rows."""
+    group of their own, and how occluded it was, in its own; then how focus was
+    found, under the blocks it was asked for in; then every electrode the source recorded, in
+    the order of its rows."""
     electrodes = list(load_session_folder(played.directory).meta["electrode_rows"])
     groups = [(group.title, [t.id for t in group.tracks]) for group in tracks.timeline.groups]
     assert groups == [
         ("Music", ["music"]), ("Stems", ["stem-drums", "stem-bass", "stem-vocals", "stem-other"]),
-        ("Focus", ["detection"]), ("EEG", [f"signal-{name}" for name in electrodes]),
+        ("Occlusion", ["occlusion"]), ("Focus", ["detection"]),
+        ("EEG", [f"signal-{name}" for name in electrodes]),
     ]  # fmt: skip
     tints = [group.colour for group in tracks.timeline.groups]
-    assert tints == ["pink", "pink", "purple", "teal"]  # the music, its stems, the detection, ...
-    titles = [(t.title, t.caption) for t in every_track(tracks) if t.id in ("music", "detection")]
+    assert tints == ["pink", "pink", "pink", "purple", "teal"]  # the music, ..., the detection
+    shown = ("music", "occlusion", "detection")
+    titles = [(t.title, t.caption) for t in every_track(tracks) if t.id in shown]
     assert titles == [
         ("Music", "faded: the state it followed"),
+        ("Occlusion", "0 unoccluded, 1 fully occluded"),
         ("Detection", "chance of focus under the protocol"),
     ]  # fmt: skip
     assert [(e.colour, e.title) for e in tracks.timeline.legend] == [
@@ -113,6 +118,55 @@ def test_a_stem_not_heard_for_a_while_has_no_clip_there_but_a_moment_does_not_cu
     assert clips == [(0.0, 3.0), (5.0, 9.0), (11.0, len(meter) / METER_HZ)]
 
 
+def test_a_stem_switched_off_for_a_moment_has_no_clip_then(copied):
+    """Its gain down to nothing, as the music left focus for a moment: not played then, also for
+    less than a stem must be quiet to count as not heard."""
+    meter = load_session_folder(copied).stem_meter()
+    assert meter is not None
+    meter = meter[1]
+    off = slice(3 * METER_HZ, 7 * METER_HZ // 2)  # half a second
+    meter[off, STEMS.index("other"), :] = 0.0  # its gain, and so its sound
+    meter.astype(np.float32).tofile(copied / c.FILE_STEMS)
+    tracks = session_tracks(copied)
+    start = by_id(tracks)["music"].start_s
+    clips = [(round(clip.start_s - start, 2), round(clip.end_s - start, 2))
+             for clip in by_id(tracks)["stem-other"].clips]  # fmt: skip
+    assert clips == [(0.0, 3.0), (3.5, len(meter) / METER_HZ)]
+
+
+def test_how_occluded_the_music_was_is_held_from_one_change_to_the_next(copied):
+    occlusion = np.concatenate([np.ones(150), np.linspace(1, 0, 4), np.zeros(46), np.ones(20)])
+    occlusion.astype(np.float32).tofile(copied / c.FILE_OCCLUSION)
+    tracks = session_tracks(copied)
+    track = by_id(tracks)["occlusion"]
+    start = by_id(tracks)["music"].start_s
+    steps = [(round(s.start_s - start, 2), round(s.end_s - start, 2), round(s.value, 3))
+             for s in track.steps]  # fmt: skip
+    assert steps == [(0.0, 1.51, 1.0), (1.51, 1.52, 0.667), (1.52, 1.53, 0.333),
+                     (1.53, 2.0, 0.0), (2.0, 2.2, 1.0)]  # fmt: skip
+    assert track.stepped and (track.reference, track.above) == (0.0, "pink")  # its area
+
+
+def test_an_empty_measure_of_occlusion_has_no_group_and_one_of_a_row_has_one_step(copied):
+    np.zeros(0, dtype=np.float32).tofile(copied / c.FILE_OCCLUSION)
+    assert "Occlusion" not in [group.title for group in session_tracks(copied).timeline.groups]
+    np.ones(1, dtype=np.float32).tofile(copied / c.FILE_OCCLUSION)
+    assert [step.value for step in by_id(session_tracks(copied))["occlusion"].steps] == [1.0]
+
+
+def test_a_session_without_its_measure_of_occlusion_has_no_occlusion_group(copied):
+    (copied / c.FILE_OCCLUSION).unlink()
+    assert "Occlusion" not in [group.title for group in session_tracks(copied).timeline.groups]
+
+
+def test_the_occlusion_of_music_that_never_began_is_not_read(copied):
+    """A start that failed played nothing, whatever file it opened."""
+    lines = (copied / c.FILE_EVENTS).read_text().splitlines(keepends=True)
+    (copied / c.FILE_EVENTS).write_text("".join(x for x in lines if "MUSIC_START" not in x))
+    assert (copied / c.FILE_OCCLUSION).is_file()
+    assert load_session_folder(copied).occlusion() is None
+
+
 def test_a_session_without_the_meter_of_its_stems_has_no_stems_group(copied):
     (copied / c.FILE_STEMS).unlink()
     assert "Stems" not in [group.title for group in session_tracks(copied).timeline.groups]
@@ -155,7 +209,8 @@ def test_the_scale_of_an_electrode_holds_its_filtered_signal(tracks):
     ("values", "scale"),
     [([0.3, -0.7], 1.0), ([3.0, 1.5], 5.0), ([12.0], 20.0), ([49.0, -20.0], 50.0),
      ([51.0], 100.0), ([100.0], 100.0), ([0.0, 0.0], 1.0), ([np.nan], 1.0), ([], 1.0),
-     ([0.3], 0.5), ([0.04], 0.05)],  # under 1, a power of ten under 1
+     ([0.3], 0.5), ([0.04], 0.05),  # under 1, a power of ten under 1
+     ([0.0] * 999 + [7.0], 1.0)],  # silent but for a spike the scale leaves out
 )  # fmt: skip
 def test_a_scale_is_one_two_or_five_times_a_power_of_ten(values, scale):
     assert nice_scale(np.array(values)) == pytest.approx(scale)
@@ -182,9 +237,27 @@ def test_the_timeline_ends_with_what_ended_last_the_samples_the_music_or_the_ste
     assert tracks.timeline.end_s == pytest.approx(max(ends))
 
 
+def test_a_session_whose_steps_ended_before_its_samples_ends_with_its_samples(copied):
+    def cut_short(ticks):
+        del ticks[1:]
+
+    (copied / c.FILE_AUDIO).unlink()
+    shown = session_tracks(with_ticks(copied, cut_short))
+    samples = len(np.loadtxt(copied / c.FILE_RAW, delimiter="\t", ndmin=2))
+    assert shown.timeline.end_s == pytest.approx(samples / FS)
+
+
 def test_music_without_the_moment_it_began_is_not_shown(copied):
     events = [e for e in read_jsonl(copied / c.FILE_EVENTS) if e["type"] != EVENT_MUSIC_START]
     (copied / c.FILE_EVENTS).write_text("".join(json.dumps(e) + "\n" for e in events))
+    shown = session_tracks(copied)
+    assert "music" not in by_id(shown) and "control" in by_id(shown)
+
+
+def test_music_stopped_before_its_first_frame_is_not_shown(copied):
+    """As when the session ended as the music began: its recording holds nothing."""
+    sound = soundfile.info(copied / c.FILE_AUDIO)
+    soundfile.write(copied / c.FILE_AUDIO, np.zeros((0, sound.channels)), sound.samplerate)
     shown = session_tracks(copied)
     assert "music" not in by_id(shown) and "control" in by_id(shown)
 
@@ -434,10 +507,10 @@ def test_a_session_with_no_time_0_shows_no_lines(tmp_path):
 
 
 def test_a_moment_between_the_first_two_or_the_last_two_samples_lies_between_them():
-    stamps = np.array([0.0, 1.0, 2.0, 4.0]) + ZERO  # a sample lost before the last
-    place = on_the_samples(stamps, 1)
-    assert place(ZERO + 0.5) == pytest.approx(0.5)
-    assert place(ZERO + 3.0) == pytest.approx(2.5)  # half way between the last two samples
+    stamps = np.array([0.0, 2.0, 3.0, 5.0]) + ZERO  # a sample lost after the first, and before
+    place = on_the_samples(stamps, 1)  # the last
+    assert place(ZERO + 1.0) == pytest.approx(0.5)  # half way between the first two samples
+    assert place(ZERO + 4.0) == pytest.approx(2.5)  # and the last two
 
 
 def test_a_moment_lies_at_the_samples_that_came_then_also_when_samples_were_lost():
@@ -474,7 +547,8 @@ def test_every_event_lies_at_the_samples_received_when_it_happened_as_a_console_
         assert line.time_s == event["n"] / FS
         assert line.text.startswith(event["type"])
     texts = [line.text for line in lines]
-    assert "MUSIC_START rest=bass:0.89,other:0.89" in texts and "MUSIC_END dropouts=0" in texts
+    assert "MUSIC_START rest=bass:0.89,other:0.89 makeup=1.25" in texts
+    assert "MUSIC_END dropouts=0" in texts
     block = next(line.text for line in lines if line.text.startswith("BLOCK_START"))
     assert block == "BLOCK_START index=0 label=REST marker=1"  # what it holds, field by field
     assert {line.severity for line in lines} == {"info"}
@@ -527,6 +601,10 @@ def test_an_electrode_the_session_did_not_filter_is_shown_raw_alone(copied):
     assert track in shown.timeline.groups[-1].tracks  # with the other electrodes
     assert len(shown.samples["signal-Fp1"]) == track.samples  # its raw signal, less its median
     assert not shown.samples["signal-Fp1"].any()
+
+
+def test_a_list_an_event_holds_is_shown_item_by_item():
+    assert shown_value(["AF7", "TP9"]) == "AF7,TP9"
 
 
 def test_a_line_of_a_log_says_how_grave_it_is():

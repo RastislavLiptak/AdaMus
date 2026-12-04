@@ -5,6 +5,7 @@ that cannot be computed (no clean step, no audio, ...) is null.
 """
 
 import json
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -163,15 +164,15 @@ def music_response_times(session: SessionFolder) -> list[float]:
     names, rows = meter
     gains = rows[:, :, METER.index("gain")]  # at the end of each row
     changes = told_changes(session)
-    untils = [at for at, _ in changes[1:]] + [len(rows) / METER_HZ] if changes else []
+    # the rows of each change: from the first that ends after it to that of the next change, or
+    # to the end of the meter
+    spans = pairwise([*(int(np.ceil(at * METER_HZ)) for at, _ in changes), len(rows)])
     times = []
-    for (at, state), until in zip(changes, untils, strict=True):
+    for (at, state), (first, last) in zip(changes, spans, strict=True):
         wanted = np.array([gain_of(name, state, rest) for name in names])
         playing = np.all(np.abs(gains - wanted) < GAIN_TOLERANCE, axis=1)
-        first = int(np.ceil(at * METER_HZ))  # the first row that ends after the change
         if first == 0 or first > len(rows) or playing[first - 1]:
             continue
-        last = int(np.ceil(until * METER_HZ))
         reached = np.flatnonzero(playing[first:last])
         if reached.size:
             times.append((first + reached[0] + 1) / METER_HZ - at)

@@ -3,11 +3,11 @@ records what it plays. It plays its own copy of the song, which the session keep
 may change the song, or delete it, while it plays and later.
 
 The output asks for audio in its own thread (sounddevice's callback): the mixer renders it
-there, and a thread of the player writes the same audio into the session's recording, and how
-each stem played into its meter, so that the output never waits for the disk. A failure in the
-output's thread is kept and told by ``problem``, and so is an output that has gone from the
-Mac, as Core Audio tells it. Each block the output had to play before it was ready (a dropout)
-is counted.
+there, and a thread of the player writes the same audio into the session's recording, how each
+stem played into its meter and how occluded the music was into its own, so that the output never
+waits for the disk. A failure in the output's thread is kept and told by ``problem``, and so is
+an output that has gone from the Mac, as Core Audio tells it. Each block the output had to play
+before it was ready (a dropout) is counted.
 """
 
 import contextlib
@@ -23,7 +23,9 @@ import sounddevice
 import soundfile
 
 from adamus.errors import AdamusError
+from adamus.realtime.occlusion import Occlusion, makeup_gain
 from adamus.realtime.song_mixer import Decision, Mixer
+from adamus.song_analysis import rest_of
 from adamus.song_library import CHANNELS, Library, analysis_in, stems_in
 
 RECORDING_FORMAT = "PCM_16"
@@ -58,9 +60,11 @@ class SongPlayer:
         self._outputs = outputs  # the names of the outputs the Mac has now
         self._mixer: Mixer | None = None
         self._index = self._rate = 0  # of the output, and its rate, once prepared
+        self.makeup = 1.0  # how much the bed of the song is raised, occluded at rest, once prepared
         self._stream: sounddevice.OutputStream | None = None
-        # what was played, and how each stem played, block by block; None ends the recording
-        self._recording: queue.SimpleQueue[tuple[np.ndarray, np.ndarray] | None] = (
+        # what was played, how each stem played and how occluded the music was, block by
+        # block; None ends the recording
+        self._recording: queue.SimpleQueue[tuple[np.ndarray, np.ndarray, np.ndarray] | None] = (
             queue.SimpleQueue()
         )
         self._writer: threading.Thread | None = None
@@ -75,9 +79,10 @@ class SongPlayer:
         self._index = output_index(self.output)
         self._rate = int(sounddevice.query_devices(self._index)["default_samplerate"])
         self._library.copy(self._song_id, song)
-        self._mixer = Mixer(
-            stems_in(song, self._rate), self._rate, analysis_in(song), np.random.default_rng()
-        )
+        stems, analysis = stems_in(song, self._rate), analysis_in(song)
+        self.makeup = makeup_gain(stems, rest_of(analysis).gains, self._rate)
+        occlusion = Occlusion(self._rate, self.makeup)
+        self._mixer = Mixer(stems, self._rate, analysis, np.random.default_rng(), occlusion)
 
     @property
     def rest(self) -> dict[str, float]:
@@ -85,16 +90,21 @@ class SongPlayer:
         assert self._mixer is not None, "prepared"
         return self._mixer.rest
 
-    def start(self, recording: Path, stems: Path) -> float:
-        """Begin the song prepared at rest, recorded into ``recording`` and its stems measured
-        into ``stems``; when the first frame was handed to the output (time of day)."""
+    def start(self, recording: Path, stems: Path, occlusion: Path) -> float:
+        """Begin the song prepared at rest, recorded into ``recording``, its stems measured into
+        ``stems`` and how occluded it was into ``occlusion``; when the first frame was handed
+        to the output (time of day)."""
         assert self._mixer is not None, "prepared"
         index, rate = self._index, self._rate
-        sound = soundfile.SoundFile(recording, "w", rate, CHANNELS, RECORDING_FORMAT)
-        meter = stems.open("wb")
-        self._writer = threading.Thread(
-            target=self._write, args=(sound, meter), name="music-recording"
-        )
+        with contextlib.ExitStack() as opened:  # all closed if one cannot be opened
+            files = (
+                opened.enter_context(soundfile.SoundFile(recording, "w", rate, CHANNELS,
+                                                         RECORDING_FORMAT)),
+                opened.enter_context(stems.open("wb")),
+                opened.enter_context(occlusion.open("wb")),
+            )  # fmt: skip
+            opened.pop_all()  # the writer closes them
+        self._writer = threading.Thread(target=self._write, args=files, name="music-recording")
         self._writer.start()
         self._stream = sounddevice.OutputStream(
             samplerate=rate, device=index, channels=CHANNELS, dtype="float32", latency=LATENCY_S,
@@ -109,15 +119,9 @@ class SongPlayer:
 
     def decisions(self) -> list[Decision]:
         """What the music did since the last call."""
-        found: list[Decision] = []
-        if self._mixer is None:
-            return found
-        for _ in range(self._mixer.decisions.qsize() + 1):  # what came meanwhile waits
-            try:
-                found.append(self._mixer.decisions.get_nowait())
-            except queue.Empty:
-                break
-        return found
+        assert self._mixer is not None, "the music plays"
+        made = self._mixer.decisions
+        return [made.get_nowait() for _ in range(made.qsize())]  # what comes meanwhile waits
 
     def problem(self) -> str | None:
         """Why the music is not heard, if it is not: its output failed or has gone."""
@@ -158,19 +162,21 @@ class SongPlayer:
             raise sounddevice.CallbackAbort from failure
         out[:] = block
         if self._failure is None:  # nothing writes it any more once the recording failed
-            self._recording.put((block, self._mixer.measured()))
+            self._recording.put((block, *self._mixer.measured()))
 
-    def _write(self, sound: soundfile.SoundFile, meter: BinaryIO) -> None:
-        """The player's thread: what the output was given, into the recording, and how each stem
-        played, into its meter, until the end. A recording that cannot be written (a full disk)
-        is kept as the failure, which ends the session: the music is not recorded."""
+    def _write(self, sound: soundfile.SoundFile, meter: BinaryIO, occlusion: BinaryIO) -> None:
+        """The player's thread: what the output was given, into the recording, how each stem
+        played, into its meter, and how occluded the music was, into its own, until the end. A
+        recording that cannot be written (a full disk) is kept as the failure, which ends the
+        session: the music is not recorded."""
         try:
-            with sound, meter:
+            with sound, meter, occlusion:
                 while True:  # until stop() sends None
                     played = self._recording.get()
                     if played is None:
                         return
                     sound.write(played[0])
                     meter.write(played[1].tobytes())
+                    occlusion.write(played[2].tobytes())
         except Exception as failure:  # noqa: BLE001 - kept for the session, which ends then
             self._failure = f"The music could not be recorded: {type(failure).__name__}: {failure}"

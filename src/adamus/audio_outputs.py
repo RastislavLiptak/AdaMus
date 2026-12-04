@@ -16,6 +16,9 @@ NO_DEVICE = 0
 UTF8 = 0x08000100  # the encoding of a name read out of Core Foundation
 NAME_BYTES = 1024
 FINE = 0  # what Core Audio answers when it could do what it was asked
+# What it answers of a device removed since it was listed: no such object, or none that knows
+# the property asked for (seen as headphones are taken out while the outputs are looked at).
+GONE = "!obj", "who?"
 # The properties asked for, and where they are looked at: the four letters Core Audio names them by.
 DEFAULT_OUTPUT, DEVICES = "dOut", "dev#"
 NAME, STREAMS = "lnam", "stm#"
@@ -45,9 +48,17 @@ def address(selector: str, scope: str) -> Address:
     return Address(*codes, FIRST_ELEMENT)
 
 
+class DeviceRemovedError(AdamusError):
+    """The device asked about may have been removed after it was listed."""
+
+
 def answered(status: int) -> None:
-    if status != FINE:
-        raise AdamusError(f"macOS did not tell the audio devices (Core Audio error {status})")
+    if status == FINE:
+        return
+    told = f"macOS did not tell the audio devices (Core Audio error {status})"
+    if status in (int.from_bytes(code.encode(), "big") for code in GONE):
+        raise DeviceRemovedError(told)
+    raise AdamusError(told)
 
 
 def ask(device: int, selector: str, value: Any, size: int, scope: str = EVERYWHERE) -> None:
@@ -58,7 +69,7 @@ def ask(device: int, selector: str, value: Any, size: int, scope: str = EVERYWHE
 
 
 def size_of(device: int, selector: str, scope: str) -> int:
-    asked, size = address(selector, scope), c_uint32(0)
+    asked, size = address(selector, scope), c_uint32()
     get_size = core_audio()[0].AudioObjectGetPropertyDataSize
     answered(get_size(device, byref(asked), 0, None, byref(size)))
     return size.value
@@ -74,10 +85,18 @@ def name_of(device: int) -> str:
 
 
 def outputs() -> list[str]:
-    """Every device that plays sound, in the order macOS lists them."""
+    """Every device that plays sound, in the order macOS lists them; one removed while they are
+    looked at is not among them."""
     devices = (c_uint32 * (size_of(SYSTEM, DEVICES, EVERYWHERE) // sizeof(c_uint32)))()
     ask(SYSTEM, DEVICES, devices, sizeof(devices))
-    return [name_of(device) for device in devices if size_of(device, STREAMS, OUTPUT)]
+    found = []
+    for device in devices:
+        try:
+            if size_of(device, STREAMS, OUTPUT):
+                found.append(name_of(device))
+        except DeviceRemovedError:
+            continue  # the next look does not list it
+    return found
 
 
 def system_output() -> str | None:

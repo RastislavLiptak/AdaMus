@@ -19,6 +19,7 @@ from tests.support.stand_in_songs import place_song
 from tests.support.synthetic_dataset import Protocol, write_recording
 
 READY_LOOK_S = 0.01  # how often the app looks whether the program is ready
+READY_WAIT_S = 60  # the longest it waits for that: a program that never is fails the test
 ENDS_S = 10  # the longest the program may take to hear that the app has ended
 
 
@@ -84,11 +85,11 @@ class ProgramRun:
         return self.code
 
     def _end_app_when_ready(self) -> None:
-        while True:  # until the program is ready, or has ended without being so
+        for _ in range(round(READY_WAIT_S / READY_LOOK_S)):
             if self.code is not None or self.ready() is not None:
                 break
             time.sleep(READY_LOOK_S)
-        self.app.close()
+        self.app.close()  # also when it never got ready, so that it ends
 
     def messages(self) -> list[dict[str, Any]]:
         """What the program told the app so far, in order."""

@@ -97,9 +97,9 @@ class Music(Protocol):
     # output, which takes a while for a long song.
     def prepare(self, song: Path) -> None: ...
 
-    # Plays the song readied, at rest at first, recorded into ``recording`` and its stems
-    # measured into ``stems``; the time of day it began.
-    def start(self, recording: Path, stems: Path) -> float: ...
+    # Plays the song readied, at rest at first, recorded into ``recording``, its stems measured
+    # into ``stems`` and how occluded it was into ``occlusion``; the time of day it began.
+    def start(self, recording: Path, stems: Path, occlusion: Path) -> float: ...
 
     def want(self, state: str) -> None: ...
 
@@ -109,6 +109,9 @@ class Music(Protocol):
 
     @property
     def rest(self) -> dict[str, float]: ...  # how loud the stems that play at rest play there
+
+    @property
+    def makeup(self) -> float: ...  # how much the bed is raised, occluded at rest
 
     @property
     def dropouts(self) -> int: ...  # blocks the output played before they were ready
@@ -244,10 +247,13 @@ class Session:
         self._streaming = True
         self._event(EVENT_STREAM_START, board_id=source.board_id, fs=self._fs)
         self._stage = STAGE_MUSIC
-        self._music_began = devices.music.start(recorder.audio_wav, recorder.stems)
-        self._recorder.event(
-            EVENT_MUSIC_START, self._music_began, self._received, rest=devices.music.rest
+        self._music_began = devices.music.start(
+            recorder.audio_wav, recorder.stems, recorder.occlusion
         )
+        self._recorder.event(
+            EVENT_MUSIC_START, self._music_began, self._received, rest=devices.music.rest,
+            makeup=devices.music.makeup,
+        )  # fmt: skip
         self._record_music()
         self._stage = STAGE_LOOP
 

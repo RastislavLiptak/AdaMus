@@ -98,12 +98,15 @@ final class BrowsingTests: WindowTests {
         focus.click()
         XCTAssertTrue(detection.appears(), "and unfolded")
 
-        app.buttons["TP9"].click()  // the name of the track, a button
+        let electrode = app.buttons["TP9"]  // the name of the track, a button, under the lanes in view
+        XCTAssertTrue(scrolled(to: electrode, from: detection, by: -100), "scrolled down to it")
+        electrode.click()
         let popover = app.popovers.firstMatch
         XCTAssertTrue(popover.appears(), "the popover of TP9")
         XCTAssertTrue(saying("TP9 records where the left temporal", in: popover).exists)
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(popover.vanishes(), "closed")
+        XCTAssertTrue(scrolled(to: detection, from: electrode, by: 100), "and up again")
         return detection.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .withOffset(CGVector(dx: 200, dy: 0))
     }
@@ -267,6 +270,17 @@ final class BrowsingTests: WindowTests {
     }
 
     /// A point of the screen, to be clicked there.
+    /// Whether the tracks were scrolled ``by`` (up when more than 0) in the column of the names
+    /// of the tracks, at the middle of the window, until ``element`` could be clicked.
+    private func scrolled(to element: XCUIElement, from: XCUIElement, by delta: CGFloat) -> Bool {
+        let names = CGPoint(x: from.frame.midX, y: app.windows.firstMatch.frame.midY)
+        return eventually { () -> Bool? in
+            if element.isHittable { return true }
+            onTheScreen(names).scroll(byDeltaX: 0, deltaY: delta)
+            return nil
+        } ?? false
+    }
+
     private func onTheScreen(_ point: CGPoint) -> XCUICoordinate {
         let window = app.windows.firstMatch
         return window.coordinate(withNormalizedOffset: .zero)

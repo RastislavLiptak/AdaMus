@@ -141,6 +141,19 @@ def test_remedies_exist_for_every_check():
     )
 
 
+def test_a_remedy_tells_the_operator_what_to_do():
+    """The app shows it under the check that failed."""
+    assert checks.HOW_TO_FIX == {
+        "Configuration": "Fix the configuration file (config.yaml in the repository lists every"
+        " key).",
+        "Storage": "Start the program in a folder you can write to.",
+        "Focus detector": "Read the log named above; the first training downloads its data from"
+        " physionet.org, so it needs the internet.",
+        "Separation model": "The model is downloaded from huggingface.co the first time AdaMus"
+        " starts, so it needs the internet.",
+    }
+
+
 def run_preflight(program, shown):
     """The checks of the configuration of the run; ``shown`` is told each checklist."""
     write_yaml(program.raw, program.folder / "config.yaml")
@@ -167,7 +180,7 @@ class TestWhatTheOperatorSees:
 
     def test_the_whole_list_is_shown_before_the_first_check_runs(self, shown):
         assert len(shown.lists[0]) == len(CHECKS)
-        assert {status for _, status, _ in shown.lists[0]} == {PENDING}
+        assert {(status, detail) for _, status, detail in shown.lists[0]} == {(PENDING, "")}
 
     def test_every_check_is_shown_running_and_then_with_its_result(self, shown):
         for position, name in enumerate(CHECKS):

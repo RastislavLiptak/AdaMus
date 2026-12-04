@@ -19,10 +19,11 @@ def names():
 
 
 def test_every_output_has_a_name_and_the_system_plays_on_one_of_them():
+    """macOS plays on one of the outputs whenever there is any."""
     outputs = audio_outputs.outputs()
     assert all(outputs)
     system = audio_outputs.system_output()
-    assert system is None or system in outputs
+    assert system in outputs if outputs else system is None
 
 
 def test_what_macos_refuses_is_said_with_its_code():

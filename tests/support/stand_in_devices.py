@@ -10,6 +10,7 @@ from brainflow.board_shim import BoardShim
 from adamus.config import Board
 from adamus.errors import AdamusError
 from adamus.realtime.eeg_source import electrodes_of_headset
+from adamus.realtime.occlusion import direct_in
 from adamus.realtime.song_mixer import Decision
 from adamus.session_format import METER_HZ, MUSIC_STARTS, START, SWITCH
 from adamus.song_analysis import rest_of
@@ -20,6 +21,7 @@ from tests.support.synthetic_songs import STEMS
 
 MUSE_2 = 38  # BrainFlow board id
 REST = rest_of(stand_in_songs.analysis()).gains  # how the stand-in song plays at rest
+MAKEUP = 1.25  # how much its bed is raised, occluded at rest
 NUDGE_S = 1e-6  # every reading of the stand-in clock moves it on by this much
 CHUNK = 64  # samples a poll of a stand-in source delivers at most
 MUSIC_RATE = 8000  # Hz of the silence the stand-in music records
@@ -130,6 +132,7 @@ class StandInMusic:
         self.states: list[str] = []  # what it was told, step by step
         self.recording: Path | None = None
         self.stems: Path | None = None
+        self.occlusion: Path | None = None
         self.started = self.stopped = 0
         self.problem_said: str | None = None  # as the test sets it
         self.dropouts = 0
@@ -154,9 +157,13 @@ class StandInMusic:
     def rest(self) -> dict[str, float]:
         return REST
 
-    def start(self, recording: Path, stems: Path) -> float:
+    @property
+    def makeup(self) -> float:
+        return MAKEUP
+
+    def start(self, recording: Path, stems: Path, occlusion: Path) -> float:
         self.started += 1
-        self.recording, self.stems = recording, stems
+        self.recording, self.stems, self.occlusion = recording, stems, occlusion
         self._began = self._clock.now()
         self._went_on = self._clock.monotonic()
         self._made.append(Decision(START, MUSIC_STARTS, 0.0))
@@ -190,13 +197,15 @@ class StandInMusic:
             self._write_stems(played / MUSIC_RATE)
 
     def _write_stems(self, seconds: float) -> None:
-        assert self.stems is not None, "stopped after it started"
-        rows = []
+        assert self.stems is not None and self.occlusion is not None, "stopped after it started"
+        rows, occlusion = [], []
         for row in range(round(seconds * METER_HZ)):
             state = [s for at, s in self._switched if at <= row / METER_HZ][-1]
             gains = [gain_of(name, state, REST) for name in STEMS]  # the stand-in song's
             rows.append([value for gain in gains for value in (-TONE * gain, TONE * gain, gain)])
+            occlusion.append(1.0 - direct_in(state))
         np.array(rows, dtype=np.float32).tofile(self.stems)
+        np.array(occlusion, dtype=np.float32).tofile(self.occlusion)
 
 
 class StopWhen:

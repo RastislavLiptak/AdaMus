@@ -9,6 +9,7 @@ from adamus.stems import (
     SHOWN_LAST,
     bed_of,
     gain_of,
+    ranked,
     shown,
     title_of,
 )
@@ -41,10 +42,17 @@ def test_at_rest_only_the_bed_plays_as_loud_as_said_in_focus_every_stem():
 
 def test_the_bed_is_every_stem_heard_nearly_all_along_whichever_are():
     heard = dict.fromkeys(SEPARATED, BED_HEARD) | {"piano": 0.5}
-    register = {name: 1000.0 + 100 * place for place, name in enumerate(SEPARATED)}
+    register = {name: 2000.0 - 100 * place for place, name in enumerate(SEPARATED)}
     # the piano comes and goes, the drums and vocals never: the rest, lowest first
-    assert bed_of(heard, register) == ["bass", "other", "guitar"]
+    assert bed_of(heard, register) == ["guitar", "other", "bass"]
     assert bed_of({"guitar": 1.0, "vocals": 1.0}, {"guitar": 900.0, "vocals": 500.0}) == ["guitar"]
+
+
+def test_the_stems_join_the_rest_steady_lowest_first_then_heard_most_the_drums_and_vocals_last():
+    heard = {"vocals": 1.0, "piano": 0.5, "drums": 0.9, "other": 0.7, "bass": 0.9, "guitar": 0.85}
+    register = {"vocals": 500.0, "piano": 800.0, "drums": 100.0, "other": 1500.0, "bass": 150.0,
+                "guitar": 1200.0}  # fmt: skip
+    assert ranked(heard, register) == ["bass", "guitar", "other", "piano", "drums", "vocals"]
 
 
 def test_with_fewer_than_two_steady_stems_those_heard_most_join_them():

@@ -95,6 +95,14 @@ class SessionFolder:
         width = len(names) * len(METER)
         return names, values[: len(values) // width * width].reshape(-1, len(names), len(METER))
 
+    def occlusion(self) -> np.ndarray | None:
+        """How occluded the music was at the end of each row of its stems' meter
+        (session_format); None when it never began or was not measured so."""
+        path = self.directory / c.FILE_OCCLUSION
+        if self.music_began is None or not path.is_file():
+            return None
+        return np.fromfile(path, dtype=np.float32)
+
     def music_moves(self) -> list[tuple[float, str, float]]:
         """What the music did, as adamus.log says (session_format.MUSIC_LOG): when it was
         written (time of day), what it did, and where in its song it was then (seconds); none

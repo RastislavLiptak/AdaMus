@@ -2,9 +2,11 @@
 described, copied, decoded and deleted."""
 
 import json
+import re
 import shutil
 import threading
 import unicodedata
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -14,18 +16,14 @@ from tinytag import TinyTag
 from adamus import constants as c
 from adamus import song_library
 from adamus.errors import AdamusError
-from adamus.song_analysis import ANALYSIS_RATE
+from adamus.song_analysis import ANALYSIS_RATE, UNPLAYABLE
 from adamus.song_library import (
-    ANALYSING,
     AUDIO_FILE,
     DRAFT_OF,
     FILE_ANALYSIS,
     FULL_SCALE,
     LOUDNESS_BARS,
-    PREPARING,
-    READING,
     STORED_RATE,
-    STORING,
     TITLE_HINT,
     WRITING,
     Library,
@@ -33,6 +31,8 @@ from adamus.song_library import (
     decode,
     decoded,
     heard_in,
+    loudness,
+    recording_of,
     song_in,
     stem_file,
     stems_in,
@@ -119,11 +119,25 @@ def test_a_draft_of_a_recording_stores_it_and_its_stems_called_as_its_tags_say_w
     assert library.songs() == []  # not in the library before it is kept
 
 
+def test_a_song_is_kept_in_files_named_as_the_library_has_always_kept_them(library, draft):
+    """So that the songs already in a library, and the copies sessions keep of them, are found
+    again."""
+    folder = library.draft_folder(draft)
+    files = sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*")
+                   if path.is_file())  # fmt: skip
+    stems = [f"stems/{name}.m4a" for name in synthetic.STEMS]
+    assert files == sorted(["song.json", "analysis.json", "song.m4a", "cover.png", *stems])
+
+
 def test_adding_a_song_tells_each_step_as_it_begins_and_the_windows_separated(monkeypatch, library):
+    """Each step in the words the app shows."""
     synthetic.separating(monkeypatch)
     told = synthetic.Told()
     library.draft(synthetic.TAGGED, told)
-    assert told.steps == [READING, PREPARING, STORING, ANALYSING]
+    assert told.steps == [
+        "Reading the recording…", "Preparing the separation model…", "Storing the stems…",
+        "Analysing the song…",
+    ]  # fmt: skip
     assert told.windows == [(done, synthetic.WINDOWS) for done in range(synthetic.WINDOWS + 1)]
 
 
@@ -170,7 +184,7 @@ def test_a_mono_recording_is_separated_as_stereo(monkeypatch, tmp_path, library)
 def test_a_recording_without_sound_is_no_song_and_is_not_separated(monkeypatch, tmp_path, library):
     given = synthetic.separating(monkeypatch)
     soundfile.write(tmp_path / "empty.wav", np.zeros((0, 2)), synthetic.RATE)
-    with pytest.raises(AdamusError, match="empty.wav is not a song: it holds no sound"):
+    with pytest.raises(AdamusError, match=r"^empty\.wav is not a song: it holds no sound\.$"):
         library.draft(tmp_path / "empty.wav", synthetic.Told())
     assert given == [] and list_of(library) == []
 
@@ -198,10 +212,28 @@ def test_a_recording_without_tags_is_called_by_its_name_and_has_no_picture(
     assert (song.title, song.artist, song.cover) == ("My Song v1.0", None, None)
 
 
+@pytest.mark.parametrize(
+    ("kind", "kept_as"),
+    [("image/jpeg", "cover.jpg"), ("image/png", "cover.png"), ("image/gif", None)],
+)
+def test_a_picture_the_tags_carry_is_kept_as_what_it_is_when_a_jpeg_or_png(
+    monkeypatch, tmp_path, kind, kept_as
+):
+    synthetic.separating(monkeypatch)
+    picture = SimpleNamespace(mime_type=kind, data=b"a picture")
+    tags = SimpleNamespace(title="Pictured", artist=None, images=SimpleNamespace(any=picture))
+    monkeypatch.setattr(song_library, "tags_of", lambda path: tags)
+    recording_of(synthetic.UNTAGGED, tmp_path, synthetic.Told())
+    covers = list(tmp_path.glob(c.FILE_COVER + ".*"))
+    assert [cover.name for cover in covers] == ([] if kept_as is None else [kept_as])
+    assert all(cover.read_bytes() == b"a picture" for cover in covers)
+
+
 def test_a_recording_and_its_stems_past_full_scale_are_made_quieter_together(
     monkeypatch, tmp_path, library
 ):
-    """Stems may be louder than their song where they cancel."""
+    """Stems may be louder than their song where they cancel. All made quieter by one factor,
+    the loudest as loud as a 16-bit sample can be: none clipped."""
     made = synthetic.stems_audio()
     loudest = np.abs(made["mixture"]).max()
     stereo = {name: np.stack([sound, sound], axis=1) / loudest for name, sound in made.items()}
@@ -213,10 +245,14 @@ def test_a_recording_and_its_stems_past_full_scale_are_made_quieter_together(
     synthetic.separating(monkeypatch, lambda song, told: stems)
     song = library.draft(recording, synthetic.Told())
     folder = library.draft_folder(song.id)
-    whole = decode(folder / AUDIO_FILE, STORED_RATE)
-    piano = decode(stem_file(folder, "piano"), STORED_RATE)
-    assert np.abs(piano).max() == pytest.approx(1.0, abs=4 * STORED)  # as loud as it can be
-    assert whole == pytest.approx(stereo["mixture"] / louder, abs=4 * STORED)  # as much quieter
+    largest = (FULL_SCALE - 1) / FULL_SCALE  # of a 16-bit sample
+    assert np.abs(decode(stem_file(folder, "piano"), STORED_RATE)).max() == largest
+    scale = largest / louder
+    expected = {folder / AUDIO_FILE: decode(recording, STORED_RATE)} | {
+        stem_file(folder, name): stem for name, stem in stems.items()
+    }
+    for path, sound in expected.items():
+        assert np.allclose(decode(path, STORED_RATE), sound * scale, rtol=0, atol=STORED)
 
 
 def test_a_stem_silent_all_along_is_not_kept_one_heard_only_once_is(monkeypatch, library):
@@ -236,6 +272,30 @@ def test_a_stem_silent_all_along_is_not_kept_one_heard_only_once_is(monkeypatch,
     assert set(analysis_in(folder).power) == {*synthetic.STEMS, "piano"}
 
 
+def test_a_song_whose_rest_could_not_play_on_without_end_is_no_song_and_leaves_no_draft(
+    monkeypatch, library
+):
+    """Its only stem heard but before the song begins to sound: in none of its beats."""
+
+    def heard_before(song, told):
+        before = np.zeros_like(song)
+        before[: round(synthetic.SILENCE_S * STORED_RATE) // 2] = 0.1
+        return {"piano": before}
+
+    synthetic.separating(monkeypatch, heard_before)
+    with pytest.raises(AdamusError) as refused:
+        library.draft(synthetic.TAGGED, synthetic.Told())
+    assert str(refused.value) == UNPLAYABLE and list_of(library) == []
+
+
+def test_songs_are_added_one_after_another(monkeypatch, library, song_id):
+    """The folder of the drafts is there already, as the song added before left it."""
+    synthetic.separating(monkeypatch)
+    draft = library.draft(synthetic.TAGGED, synthetic.Told())
+    library.keep(draft.id, "Another", None)
+    assert [song.id for song in library.songs()] == ["Another", song_id]
+
+
 @pytest.mark.parametrize("name", ["notes.txt", "notes.mp3", "notes"])
 def test_what_macos_cannot_read_as_sound_is_no_song_and_leaves_no_draft(tmp_path, library, name):
     """A file of another kind, one named as a sound but none, a folder."""
@@ -244,7 +304,9 @@ def test_what_macos_cannot_read_as_sound_is_no_song_and_leaves_no_draft(tmp_path
         path.write_text("not a song")
     else:
         path.mkdir()
-    with pytest.raises(AdamusError, match=f"{name} is not a song: a song is added from a record"):
+    said = f"{name} is not a song: a song is added from a recording of it, a file whose sound"
+    said += " macOS reads."
+    with pytest.raises(AdamusError, match=f"^{re.escape(said)}$"):
         library.draft(path, synthetic.Told())
     assert list_of(library) == [] and library.songs() == []
 
@@ -295,6 +357,14 @@ def test_a_name_the_mac_counts_as_taken_gets_a_number_too(library, analysed):
     assert named == ["Café", "Café 2", "Song", "a-b- c", "song 2"]
 
 
+def test_a_song_is_named_as_its_title_but_for_spaces_and_dots_at_either_end(library, analysed):
+    """Which would hide its folder; every other letter stays. A title of nothing else gives the
+    folder a name of its own."""
+    for title in (".Hidden. ", "Waves ~", "..."):
+        kept(library, analysed, title)
+    assert sorted(song.id for song in library.songs()) == ["Hidden", "Waves ~", "song"]
+
+
 def test_drafts_kept_at_once_from_many_threads_are_each_a_song(library, analysed):
     drafts = [drafted(library, analysed) for _ in range(THREADS)]
     threads = [threading.Thread(target=library.keep, args=(draft, "Same", None))
@@ -317,9 +387,15 @@ def test_songs_go_by_title_whatever_the_case(library, analysed):
 
 @pytest.mark.parametrize("name", ["missing", "..", ".", "", "a/b", ".hidden", ".drafts"])
 def test_only_a_song_of_the_library_or_a_draft_is_found(library, name):
-    with pytest.raises(AdamusError, match="no such song"):
+    """Not even where a song is kept: in the folder of the library or of its drafts, the folder
+    it is in, a folder within one of its folders, a hidden one."""
+    for root in (library.root, library.drafts):
+        for place in (root.parent, root, root / "a" / "b", root / ".hidden"):
+            place.mkdir(parents=True, exist_ok=True)
+            (place / c.FILE_SONG).write_text("{}")
+    with pytest.raises(AdamusError, match=f"^{re.escape(name)}: no such song$"):
         library.song(name)
-    with pytest.raises(AdamusError, match="no such draft"):
+    with pytest.raises(AdamusError, match=f"^{re.escape(name)}: no such draft$"):
         library.keep(name, "A", None)
 
 
@@ -341,6 +417,21 @@ def test_a_draft_of_a_song_changes_it_only_once_kept_and_whole(library, song_id,
     assert list_of(library) == [] and len(library.songs()) == 1
 
 
+@pytest.mark.parametrize(
+    ("chosen", "kept_as"),
+    [("front.jpg", "cover.jpg"), ("Front.JPEG", "cover.jpg"), ("front.png", "cover.png")],
+)
+def test_a_picture_chosen_is_kept_as_a_jpeg_or_png_in_place_of_the_one_the_song_carried(
+    library, song_id, tmp_path, chosen, kept_as
+):
+    picture = tmp_path / chosen
+    picture.write_bytes(b"a chosen picture")
+    library.keep(library.draft_of(song_id).id, synthetic.TITLE, None, picture)
+    folder = library.folder(song_id)
+    assert sorted(folder.glob(c.FILE_COVER + ".*")) == [folder / kept_as]  # the PNG it carried
+    assert (folder / kept_as).read_bytes() == b"a chosen picture"
+
+
 def test_a_song_kept_without_a_picture_chosen_keeps_its_own_and_an_unknown_artist(library, song_id):
     before = library.song(song_id)
     song = library.keep(library.draft_of(song_id).id, before.title, "  ")
@@ -356,8 +447,9 @@ def test_a_draft_without_a_title_or_with_a_picture_of_another_kind_is_not_kept(
     library, song_id, tmp_path, title, picture, problem
 ):
     draft = library.draft_of(song_id).id
-    with pytest.raises(AdamusError, match=problem):
+    with pytest.raises(AdamusError) as refused:
         library.keep(draft, title, None, None if picture is None else tmp_path / picture)
+    assert str(refused.value) == problem
     assert library.song(song_id).title == synthetic.TITLE and len(list_of(library)) == 1
 
 
@@ -365,6 +457,12 @@ def test_a_discarded_draft_leaves_the_song_as_it_was(library, song_id):
     before = library.song(song_id)
     library.discard(library.draft_of(song_id).id)
     assert library.song(song_id) == before and list_of(library) == []
+
+
+def test_a_draft_of_a_song_not_in_the_library_is_none_and_leaves_no_draft(library):
+    with pytest.raises(AdamusError, match="no such song"):
+        library.draft_of("missing")
+    assert list_of(library) == []
 
 
 def test_a_draft_of_a_song_deleted_meanwhile_cannot_be_kept(library, song_id):
@@ -392,27 +490,46 @@ def test_a_copy_of_a_song_stays_as_the_library_had_it(library, song_id, tmp_path
 @pytest.mark.parametrize("text", ["{", "{}", '{"title": "A", "artist": null}'])
 def test_a_song_that_cannot_be_read_says_which(library, song_id, text):
     (library.root / song_id / c.FILE_SONG).write_text(text)
-    with pytest.raises(AdamusError, match=f"{song_id}: song.json cannot be read"):
+    with pytest.raises(AdamusError) as refused:
         library.song(song_id)
+    reason = refused.value.__cause__  # what the file holds wrong
+    assert str(refused.value) == f"{song_id}: song.json cannot be read: {reason}"
 
 
 def test_an_analysis_that_cannot_be_read_says_which(library, song_id):
     (library.root / song_id / FILE_ANALYSIS).write_text('{"beats": []}')
-    with pytest.raises(AdamusError, match=f"{song_id}: analysis.json cannot be read"):
+    with pytest.raises(AdamusError) as refused:
         analysis_in(library.folder(song_id))
+    reason = refused.value.__cause__  # what the file holds wrong
+    assert str(refused.value) == f"{song_id}: analysis.json cannot be read: {reason}"
 
 
 def test_a_file_that_is_not_there_is_said_to_be_missing(tmp_path):
-    with pytest.raises(AdamusError, match="gone.m4a is missing"):
+    with pytest.raises(AdamusError, match=r"^gone\.m4a is missing$"):
         decode(tmp_path / "gone.m4a", 48000)
+
+
+def test_a_file_macos_cannot_read_as_sound_says_so_and_prints_nothing(tmp_path, capfd):
+    (tmp_path / "notes.txt").write_text("not a sound")
+    with pytest.raises(AdamusError, match=r"^notes\.txt: macOS cannot read it as sound$"):
+        decode(tmp_path / "notes.txt", STORED_RATE)
+    assert capfd.readouterr() == ("", "")  # what macOS says is not on the program's output
 
 
 def test_a_stem_is_kept_as_nothing_in_the_slices_whose_middle_its_analysis_does_not_hear():
     """Ten slices of a second; not heard from 2.4 to 4.4 s: the slices whose middles are 2.5 and
-    3.5 s, not that of 4.5 s."""
+    3.5 s, not that of 4.5 s. A stretch holds the middle at its start, not the one at its end."""
     levels = [0.5] * 10
     assert heard_in(levels, 10.0, [[2.4, 4.4]]) == [0.5] * 2 + [None] * 2 + [0.5] * 6
+    assert heard_in(levels, 10.0, [[0.5, 0.9], [2.5, 3.5]]) == [None, 0.5, None] + [0.5] * 7
     assert heard_in(levels, 10.0, []) == levels
+
+
+def test_a_sound_shorter_than_the_slices_is_silent_in_those_it_does_not_reach():
+    """A sound of fewer frames than there are slices leaves some of them without a frame."""
+    frames = LOUDNESS_BARS // 2
+    song, stems = loudness(np.ones(frames), {}, {})
+    assert song == [1.0] * frames + [0.0] * (LOUDNESS_BARS - frames) and stems == {}
 
 
 def test_a_sound_is_stored_without_loss_in_16_bits(tmp_path):
@@ -424,7 +541,8 @@ def test_a_sound_is_stored_without_loss_in_16_bits(tmp_path):
 
 def test_a_sound_that_cannot_be_written_says_which(tmp_path):
     (tmp_path / "taken.m4a").mkdir()  # a folder where the file would be
-    with pytest.raises(AdamusError, match="taken.m4a: macOS cannot write it"):
+    # with why, as macOS says it
+    with pytest.raises(AdamusError, match=r"^taken\.m4a: macOS cannot write it: Error: "):
         store(tmp_path / "taken.m4a", np.zeros((STORED_RATE, 2)))
 
 

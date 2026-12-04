@@ -12,6 +12,7 @@ never goes back.
 """
 
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -153,11 +154,11 @@ class SongAdder:
     def _estimate(self, separation: Separation) -> tuple[float, float]:
         """How long the separation and what follows it take, in seconds, as the windows separated
         so far took, and how many of them are left. The window under way is counted down for as
-        long as one took; once all are, what follows."""
+        long as one took; once all are, what follows, down to nothing."""
         each = (separation.last - separation.began) / separation.done
         whole = each * separation.windows * (1 + AFTER_SEPARATING)
         behind = each * separation.done
-        under_way = whole - behind if separation.done == separation.windows else each
+        under_way = math.inf if separation.done == separation.windows else each
         left = whole - behind - min(self._clock() - separation.last, under_way)
         return whole, max(left, 0.0)
 

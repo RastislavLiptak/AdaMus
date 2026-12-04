@@ -10,14 +10,15 @@ from pathlib import Path
 import pytest
 
 from adamus.errors import AdamusError
-from adamus.server.song_adder import AFTER_SEPARATING, BUSY, FAILED, UNFINISHED, Adding, SongAdder
+from adamus.server.song_adder import AFTER_SEPARATING, BUSY, UNFINISHED, Adding, SongAdder
 from adamus.song_library import ANALYSING, READING, SEPARATING, STORING, Song, Told
+from tests.support.waiting import wait_until
 
 DRAFT = Song(id="d1", title="Song", artist=None, duration_s=1.0, loudness=[], stems={}, cover=None)
 WINDOWS = 10
 RECORDING = Path("song.m4a")
 LOOK_S = 0.001  # how often a separation held looks whether it is cancelled
-PATIENCE_S = 10  # the longest a test waits for a song to end, which it does at once
+PATIENCE_S = 10  # the longest a test waits for the adding, which answers at once
 
 
 class Clock:
@@ -57,7 +58,7 @@ class Scripted:
                 done.set()
 
         self._steps.put(doing)
-        done.wait()
+        assert done.wait(PATIENCE_S), "the adding did not take the step"
 
     def ends(self, adder: SongAdder) -> None:
         """Let the adding end, and wait until it has."""
@@ -76,9 +77,7 @@ def how(adder: SongAdder) -> Adding:
 
 
 def ended(adder: SongAdder) -> None:
-    while True:  # until the adding has ended, as the test lets it
-        if how(adder).ended:
-            return
+    wait_until(lambda: how(adder).ended, "the adding did not end", PATIENCE_S)
 
 
 @pytest.fixture
@@ -113,6 +112,18 @@ def test_how_long_it_takes_is_told_once_a_window_is_separated(adder):
     assert how(songs).seconds_left == pytest.approx(left - 2.0)
 
 
+def test_how_far_it_is_is_told_however_quick_the_windows_are(adder):
+    """In no time at all, nearly done; in a twentieth of a second each, as far as it is."""
+    songs, library, clock = adder
+    songs.start(RECORDING)
+    library.does(lambda told: told.separating(0, WINDOWS))
+    library.does(lambda told: told.separating(1, WINDOWS))
+    assert (how(songs).done, how(songs).seconds_left) == (UNFINISHED, 0.0)
+    clock.now = 0.1
+    library.does(lambda told: told.separating(2, WINDOWS))
+    assert how(songs).done == pytest.approx(2 / (WINDOWS * (1 + AFTER_SEPARATING)))
+
+
 def test_a_window_that_takes_longer_holds_what_is_shown_which_never_goes_back(adder):
     songs, library, clock = adder
     songs.start(RECORDING)
@@ -136,7 +147,9 @@ def test_after_the_separation_what_is_left_is_its_share_of_it(adder):
     clock.now = 100.0
     library.does(lambda told: told.separating(WINDOWS, WINDOWS))
     library.does(lambda told: told.step(STORING))
-    assert how(songs).seconds_left == pytest.approx(AFTER_SEPARATING * 100.0)
+    stored = how(songs)
+    assert stored.seconds_left == pytest.approx(AFTER_SEPARATING * 100.0)
+    assert stored.done is not None and stored.done > 0.9  # the separation takes nearly all of it
     library.does(lambda told: told.step(ANALYSING))
     clock.now = 100.0 + 2 * AFTER_SEPARATING * 100.0  # it takes longer than it was expected to
     late = how(songs)
@@ -177,7 +190,7 @@ def test_a_failure_nobody_foresaw_is_said_too(adder):
 
     library.does(broken)
     ended(songs)
-    assert how(songs).problem == f"{FAILED}: a bug"
+    assert how(songs).problem == "The song could not be added: a bug"  # as the operator reads it
 
 
 def test_a_cancel_is_answered_at_once_and_the_adding_stops_where_it_is(adder):
@@ -186,14 +199,15 @@ def test_a_cancel_is_answered_at_once_and_the_adding_stops_where_it_is(adder):
     library.does(lambda told: told.separating(0, WINDOWS))
 
     def held(told: Told) -> None:
-        while True:  # until the cancel stops it, where it is told how far it is
-            told.separating(1, WINDOWS)
+        for _ in range(round(PATIENCE_S / LOOK_S)):  # until the cancel stops it, where it is
+            told.separating(1, WINDOWS)  # told how far it is
             time.sleep(LOOK_S)
 
     stopping = threading.Thread(target=library.does, args=(held,))
     stopping.start()
     songs.cancel()
-    stopping.join()
+    stopping.join(PATIENCE_S)
+    assert not stopping.is_alive(), "the cancel was not answered"
     ended(songs)
     assert (how(songs).draft, how(songs).problem) == (None, None) and library.discarded == []
 
@@ -204,6 +218,14 @@ def test_a_draft_made_as_the_cancel_came_is_discarded(adder):
     library.does(lambda told: songs.cancel())  # told nothing since: the draft is made
     library.ends(songs)
     assert library.discarded == [DRAFT.id] and how(songs).draft is None
+
+
+def test_a_song_being_added_does_not_keep_the_program_from_ending(adder):
+    songs, _, _ = adder
+    before = set(threading.enumerate())
+    songs.start(RECORDING)
+    adding = set(threading.enumerate()) - before
+    assert adding and all(thread.daemon for thread in adding)
 
 
 def test_waiting_ends_once_the_song_has(adder):

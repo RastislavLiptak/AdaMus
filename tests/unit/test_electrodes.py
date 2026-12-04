@@ -7,17 +7,20 @@ import pytest
 from brainflow.board_shim import BoardIds
 
 from adamus import constants as c
+from adamus.datasets import electrodes_of_recording, recordings_of
 from adamus.evaluation.session_reader import load_session_folder
 from adamus.server.electrodes import (
     AUXILIARY_NAMES,
     MUSE_REFERENCE,
     REGIONS,
+    UNPLACED,
     WRITTEN,
     about,
     electrodes_of,
     head,
     head_model,
 )
+from tests.support.project_paths import shipped_datasets
 
 MUSE = ["AF7", "AF8", "TP9", "TP10"]
 SKIN_MM = 10  # how far from a point of the head's skin a place may lie
@@ -98,6 +101,19 @@ def test_a_headset_whose_reference_is_not_known_has_none(copied, board):
 def test_every_muse_takes_fpz_as_its_reference(copied):
     for board in (BoardIds.MUSE_S_BOARD, BoardIds.MUSE_2016_BOARD, BoardIds.MUSE_S_ATHENA_BOARD):
         assert electrodes_of(with_meta(copied, board_id=board.value))[-1].name == "Fpz"
+
+
+def test_every_input_of_the_recordings_of_the_project_says_what_it_is():
+    """The datasets name the auxiliary input of the Muse each in its own way: under every name
+    the operator is told what it records, as of every electrode on the head."""
+    names = {
+        name
+        for dataset in shipped_datasets()
+        for recording in recordings_of(dataset)
+        for name in electrodes_of_recording(recording / c.FILE_DATASET_EEG)
+    }
+    assert {"TP9", "AF7"} < names  # the recordings were read
+    assert [name for name in names if about(name) == UNPLACED.format(name=name)] == []
 
 
 def test_the_electrodes_of_muse_and_its_reference_are_written_out():

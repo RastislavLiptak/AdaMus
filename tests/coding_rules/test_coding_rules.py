@@ -306,7 +306,7 @@ DOWNLOADS = {
     "focus_training.py",  # the data the focus detector is trained on
     "separation.py",  # the weights of the separation, as the first song is added
 }
-NETWORK_MODULES = ("urllib.request", "http.client", "requests", "httpx")
+NETWORK_MODULES = ("urllib.request", "http.client", "requests", "httpx", "httpx2")
 APP_SOURCES = sorted((ROOT / "src" / "ui" / "AdaMus").rglob("*.swift"))  # not its tests
 
 

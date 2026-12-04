@@ -147,8 +147,9 @@ class TestWriteRecording:
         with pytest.raises(KeyboardInterrupt):
             write_recording(tmp_path / "S01", ["AF7"], np.zeros((1, 1)), [])
         assert not (tmp_path / "S01").exists() and recordings_of(tmp_path) == []
+        assert [path.name[0] for path in tmp_path.iterdir()] == ["."]  # what is left is hidden
 
     def test_a_recording_is_never_written_over(self, tmp_path):
         write_recording(tmp_path / "S01", ["AF7"], np.zeros((1, 1)), [])
-        with pytest.raises(FileExistsError):
+        with pytest.raises(FileExistsError, match=r"^.*/S01 is a recording already$"):
             write_recording(tmp_path / "S01", ["AF7"], np.ones((1, 1)), [])

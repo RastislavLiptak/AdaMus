@@ -1,29 +1,34 @@
 """separation: the stems of a recording, by a model whose weights are downloaded once, checked."""
 
 import hashlib
+import itertools
 import threading
 import time
+import urllib.request
 import weakref
-from typing import Any
+from typing import Any, ClassVar
 
 import bs_roformer
 import numpy as np
 import pytest
 import torch
 import yaml
-from bs_roformer.download import MODELS_DIR_ENV
+from bs_roformer.download import CHECKPOINT_URL_OVERRIDES, CHECKSUMS, MODELS_DIR_ENV
+from bs_roformer.model_registry import MODEL_REGISTRY
+from ml_collections import ConfigDict
 
 from adamus import separation
 from adamus.errors import AdamusError
 from adamus.separation import (
-    MISSING,
-    MODEL_HINT,
+    MODEL,
     PARTIAL,
     RATE,
     model_files,
     obtained_weights,
+    pieces,
     stems_of,
     weights_file,
+    windows_in,
 )
 from tests.support import synthetic_songs as synthetic
 
@@ -31,6 +36,10 @@ WEIGHTS = b"the model"
 TOGETHER_DB = 20.0  # how far under the song what its stems together miss of it lies, at least
 PIECE_S = 3  # s, of a song the small model separates at once
 OVERLAP = 512 * 86  # frames, a second or so: the window of the small model, which it gives whole
+# What the app shows when the weights could not be downloaded, are missing, or torch failed.
+NOT_DOWNLOADED = "^the model that separates a song into its stems could not be downloaded$"
+NO_WEIGHTS = "^the model that separates a song into its stems is missing: start AdaMus again$"
+NOT_SEPARATED = "^the song could not be separated into its stems: "
 
 
 class StoppedError(Exception):
@@ -69,6 +78,15 @@ def test_weights_are_downloaded_once_told_by_their_bytes_and_kept_where_the_pack
     assert weights == checkpoint and config.is_file()  # the package's own, put beside them
 
 
+def test_the_weights_are_those_the_package_downloads_and_checks_them_by():
+    """Downloaded from where the package that runs them downloads them, and checked against
+    what it records of them: a release of it that moved on to other weights is noticed here,
+    the weights measured left behind."""
+    name = MODEL_REGISTRY.get(MODEL).checkpoint
+    assert separation.MODEL_URL == CHECKPOINT_URL_OVERRIDES[name]
+    assert separation.CHECKPOINT_SHA256 == CHECKSUMS[name]["sha256"]
+
+
 def test_weights_on_disk_that_are_not_the_model_are_downloaded_again(offered):
     offered.write_bytes(WEIGHTS)
     weights_file().parent.mkdir(parents=True)
@@ -81,25 +99,60 @@ def test_weights_that_cannot_be_downloaded_whole_say_so_and_leave_nothing(offere
     """Other weights than the model's; none, as without a connection."""
     if given is not None:
         offered.write_bytes(given)
-    with pytest.raises(AdamusError, match=f"^{MODEL_HINT}$"):
+    with pytest.raises(AdamusError, match=NOT_DOWNLOADED):
         obtained_weights(ignored)
     assert nothing_downloaded_kept()
 
 
-def test_a_download_stopped_leaves_nothing(offered):
+class LostMidway:
+    """The answer of a server whose connection is lost after the first chunk of the weights."""
+
+    headers: ClassVar = {"Content-Length": str(len(WEIGHTS))}
+
+    def __init__(self) -> None:
+        self.sent = False
+
+    def read(self, size: int) -> bytes:
+        if self.sent:
+            raise ConnectionResetError("the connection was lost")
+        self.sent = True
+        return WEIGHTS[:size]
+
+    def __enter__(self) -> "LostMidway":
+        return self
+
+    def __exit__(self, *raised: object) -> None:
+        return None
+
+
+def test_a_connection_lost_midway_says_so_and_leaves_nothing(offered, monkeypatch):
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: LostMidway())
+    with pytest.raises(AdamusError, match=NOT_DOWNLOADED):
+        obtained_weights(ignored)
+    assert nothing_downloaded_kept()
+
+
+@pytest.mark.parametrize("when", ["before the server answered", "as the weights came"])
+def test_a_download_stopped_leaves_nothing(offered, monkeypatch, when):
+    """As the end of the program stops it."""
     offered.write_bytes(WEIGHTS)
+
+    def unanswered(url: str, timeout: float) -> None:
+        raise StoppedError
 
     def stopping(done: int, size: int) -> None:
         if done > 0:
-            raise StoppedError  # as the end of the program stops it
+            raise StoppedError
 
+    if when == "before the server answered":
+        monkeypatch.setattr(urllib.request, "urlopen", unanswered)
     with pytest.raises(StoppedError):
         obtained_weights(stopping)
     assert nothing_downloaded_kept()
 
 
 def test_a_separation_without_the_weights_says_how_to_get_them(offered):
-    with pytest.raises(AdamusError, match=f"^{MISSING}$"):
+    with pytest.raises(AdamusError, match=NO_WEIGHTS):
         model_files()
 
 
@@ -176,6 +229,77 @@ def test_the_pieces_of_a_song_fade_into_each_other_as_one_sound(monkeypatch, sma
         assert np.allclose(stems[name], song * (place + 1), atol=1e-6)
 
 
+@pytest.mark.filterwarnings("ignore::FutureWarning", "ignore::UserWarning")  # the model's own
+def test_a_window_is_told_of_once_the_gpu_has_separated_it(monkeypatch, small_model):
+    """The GPU works on while the CPU goes on: told of before it was waited for, a window would
+    be told of as separated long before it is."""
+    assert torch.backends.mps.is_available()  # as on every Mac AdaMus runs on
+    happened: list[str] = []
+    synchronize = torch.mps.synchronize
+
+    def waited() -> None:
+        synchronize()
+        happened.append("waited")
+
+    class Telling(synthetic.Told):
+        def separating(self, done: int, windows: int) -> None:
+            happened.append("told")
+
+    monkeypatch.setattr(torch.mps, "synchronize", waited)
+    separation.separated(stereo(0.1), "mps", Telling())
+    windows = (len(happened) - 1) // 2
+    assert windows > 0 and happened == ["told", *["waited", "told"] * windows]
+
+
+def test_across_an_overlap_one_piece_fades_in_as_evenly_as_the_one_before_fades_out():
+    """Each heard more than not at all and less than whole there, both together whole, the
+    fade in the mirror of the fade out."""
+    overlap = 4
+    (_, end, before), (start, _, after), _ = pieces(20, 10, overlap)
+    fading_out, fading_in = before[-overlap:], after[:overlap]
+    assert end - start == overlap
+    assert np.all((fading_in > 0) & (fading_in < 1))
+    assert np.allclose(fading_in + fading_out, 1.0)
+    assert np.allclose(fading_in, fading_out[::-1])
+
+
+WINDOW, OVERLAPS = 40, 4  # frames of a window of a model, and how many overlap at a frame
+BORDERS = 2 * (WINDOW - WINDOW // OVERLAPS)  # frames: what the windows overlap at either end
+
+
+@pytest.mark.filterwarnings("ignore::FutureWarning", "ignore::UserWarning")  # the package's own
+@pytest.mark.parametrize("frames", [1, BORDERS - 1, BORDERS, BORDERS + 1])
+def test_the_windows_counted_are_those_the_package_separates(frames):
+    """Also of a piece just as long as the windows overlap at either end, longer than which the
+    package lengthens it by that."""
+    config = ConfigDict({
+        "inference": {"chunk_size": WINDOW, "num_overlap": OVERLAPS},
+        "training": {"instruments": ["bass"], "target_instrument": None},
+    })  # fmt: skip
+    separated_windows = itertools.count()
+
+    def model(part: torch.Tensor) -> torch.Tensor:
+        next(separated_windows)
+        return torch.zeros(1, 1, *part.shape[1:])
+
+    bs_roformer.demix_track(config, model, torch.zeros(2, frames), "cpu")
+    assert windows_in(frames, WINDOW, OVERLAPS) == next(separated_windows)
+
+
+@pytest.mark.parametrize(("gpu", "device"), [(True, "mps"), (False, "cpu")])
+def test_a_song_is_separated_on_the_gpu_where_the_mac_has_one(monkeypatch, gpu, device):
+    on: list[str] = []
+
+    def separated(song, device, told):
+        on.append(device)
+        return {}
+
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: gpu)
+    monkeypatch.setattr(separation, "separated", separated)
+    stems_of(np.zeros((1, 2), np.float32), synthetic.Told())
+    assert on == [device]
+
+
 @pytest.mark.parametrize("ends", ["separated", "torch fails", "stopped"])
 def test_the_gpu_is_given_back_its_memory_after_a_song_is_separated(monkeypatch, ends):
     """Also when torch fails, the GPU out of memory, or the separation is stopped: once the
@@ -197,7 +321,7 @@ def test_the_gpu_is_given_back_its_memory_after_a_song_is_separated(monkeypatch,
     monkeypatch.setattr(separation, "separated", separated)
     song = np.zeros((1, 2), np.float32)
     if ends == "torch fails":
-        with pytest.raises(AdamusError, match="could not be separated.*MPS backend out of memory"):
+        with pytest.raises(AdamusError, match=f"{NOT_SEPARATED}MPS backend out of memory$"):
             stems_of(song, synthetic.Told())
     elif ends == "stopped":
         with pytest.raises(StoppedError):

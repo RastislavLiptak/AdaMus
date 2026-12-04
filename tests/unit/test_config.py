@@ -338,3 +338,10 @@ class TestProtocolAlone:
     def test_an_invalid_protocol_says_what_is_wrong(self, protocol):
         with pytest.raises(AdamusError, match="invalid configuration:"):
             parse_protocol(protocol)
+
+    def test_what_is_wrong_is_said_as_in_a_whole_configuration(self):
+        with pytest.raises(AdamusError) as error:
+            parse_protocol([["NAP", 3]])
+        assert str(error.value) == (
+            "invalid configuration:\n  protocol[0]: expected [REST|FOCUS|FREE, seconds >= 0]"
+        )

@@ -32,7 +32,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "httpx==0.28.1",  # the test client of the API
+    "httpx2==2.16.0",  # the test client of the API (Starlette's takes it)
     "hypothesis==6.170.15",
     "pyright==1.1.414",
     "pytest==9.2.0",

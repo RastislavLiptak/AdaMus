@@ -260,7 +260,7 @@ def test_the_music_and_its_loudness_over_the_part(data, tracks):
     last = math.ceil((END_S - audio.start_s) * audio.rate_hz)
     level = np.maximum(np.abs(low[first:last]), np.abs(high[first:last]))
     music = {key: value for key, value in data["music"].items()
-             if key not in ("told", "stems", "stems_played")}  # fmt: skip
+             if key not in ("told", "stems", "stems_played", "occlusion")}  # fmt: skip
     assert music == {
         "recorded": True, "start_s": round(audio.start_s, 3) + 0.0,
         "end_s": round(audio.start_s + audio.duration_s, 3),
@@ -284,6 +284,21 @@ def test_how_loud_each_stem_played_over_the_part_and_when(data, tracks):
     ]  # fmt: skip
 
 
+def test_how_occluded_the_music_was_over_the_part(data, tracks):
+    every = [t for g in tracks.timeline.groups for t in g.tracks]
+    occlusion = next(t for t in every if t.id == "occlusion")
+    steps = [step for step in occlusion.steps if step.start_s < END_S and step.end_s > START_S]
+    assert len(steps) > 1 and rows_of(data["music"]["occlusion"]) == [
+        {"from_s": round(max(step.start_s, START_S), 3), "to_s": round(min(step.end_s, END_S), 3),
+         "occlusion": round(step.value, 3)} for step in steps
+    ]  # fmt: skip
+
+
+def test_a_session_measured_without_its_occlusion_has_none_in_its_part(copied):
+    (copied / c.FILE_OCCLUSION).unlink()
+    assert "occlusion" not in cut(copied, session_tracks(copied))["music"]
+
+
 def test_the_loudness_is_of_the_buckets_of_the_part_wherever_the_music_begins():
     audio = AudioTrack(id="music", title="Music", caption=None, start_s=-2.0, duration_s=4.0,
                        rate_hz=1, buckets=4)  # fmt: skip
@@ -293,6 +308,9 @@ def test_the_loudness_is_of_the_buckets_of_the_part_wherever_the_music_begins():
     assert loudness(audio, peaks, -4.0, -2.0) == {"peak_dbfs": None, "median_peak_dbfs": None}
     silent = np.zeros(8)
     assert loudness(audio, silent, 0.0, 2.0) == {"peak_dbfs": None, "median_peak_dbfs": None}
+    faster = AudioTrack(id="music", title="Music", caption=None, start_s=0.0, duration_s=2.0,
+                        rate_hz=2, buckets=4)  # fmt: skip
+    assert loudness(faster, peaks, 1.0, 2.0) == {"peak_dbfs": 0.0, "median_peak_dbfs": -2.5}
 
 
 def test_a_session_without_music_says_so(copied):
@@ -371,7 +389,7 @@ def test_the_configuration_it_ran_with_whole_in_its_order(copied, tracks):
 def test_the_files_of_the_session_there(copied, tracks):
     (copied / c.FILE_METRICS).unlink()
     names = [c.FILE_TICKS, c.FILE_FILTERED, c.FILE_RAW, c.FILE_EVENTS,
-             c.FILE_LOG, c.FILE_AUDIO, c.FILE_STEMS, c.SONG_DIR, c.FILE_META,
+             c.FILE_LOG, c.FILE_AUDIO, c.FILE_STEMS, c.FILE_OCCLUSION, c.SONG_DIR, c.FILE_META,
              c.FILE_CONFIG]  # fmt: skip
     assert cut(copied, tracks)["files"] == {name: str((copied / name).resolve()) for name in names}
 

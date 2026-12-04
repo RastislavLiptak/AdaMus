@@ -56,16 +56,24 @@ class Run:
             state = self.runner.state()
             return state.run == asked and state.phase == "idle"
 
+        failed: list[AssertionError] = []  # what the watch found, told once serving has ended
+
         def watch():
-            if while_running is not None:
-                wait_until(lambda: self.runner.state().phase == "running" and self.delivered(),
-                           "the session did not start", WAIT_S)  # fmt: skip
-                while_running()
-            wait_until(finished, "the session did not finish", WAIT_S)
-            self.app_gone.set()
+            try:
+                if while_running is not None:
+                    wait_until(lambda: self.runner.state().phase == "running" and self.delivered(),
+                               "the session did not start", WAIT_S)  # fmt: skip
+                    while_running()
+                wait_until(finished, "the session did not finish", WAIT_S)
+            except AssertionError as failure:
+                failed.append(failure)
+            finally:
+                self.app_gone.set()  # the runner ends also when the session does not
 
         threading.Thread(target=watch, daemon=True).start()
         self.runner.serve()
+        if failed:
+            raise failed[0]
         return self.runner.state()
 
     def delivered(self):
@@ -285,7 +293,10 @@ def test_a_recording_that_cannot_be_stored_is_noted_in_the_activity(run, tmp_pat
 
 def test_the_runner_ends_at_once_when_the_app_has_gone(run):
     run.app_gone.set()
-    run.runner.serve()
+    serving = threading.Thread(target=run.runner.serve, daemon=True)
+    serving.start()
+    serving.join(WAIT_S)
+    assert not serving.is_alive(), "the runner went on after the app had gone"
     assert run.runner.state().phase == "idle"
 
 

@@ -75,6 +75,7 @@ class SessionRecorder:
         self.raw_csv = self.directory / c.FILE_RAW  # written by the source (BrainFlow, player)
         self.audio_wav = self.directory / c.FILE_AUDIO  # written by the music
         self.stems = self.directory / c.FILE_STEMS  # written by the music too
+        self.occlusion = self.directory / c.FILE_OCCLUSION  # and so is this
         self.song = self.directory / c.SONG_DIR  # the music's copy of its song
         self._open = contextlib.ExitStack()  # what close() closes, whatever was opened
 

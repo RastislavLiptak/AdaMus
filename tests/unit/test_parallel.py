@@ -42,6 +42,34 @@ def test_this_computer_is_measured():
     assert parallel.memory_of_the_computer() > GB
 
 
+def test_a_job_of_a_cluster_takes_the_processors_it_was_given_not_all_of_the_computer(
+    monkeypatch,
+):
+    """Asked for this process (0), Linux tells the processors of the job; another process,
+    as the first one of the computer, may have been given all of them."""
+    given = {0: {0, 5, 9}, 1: set(range(64))}
+    monkeypatch.setattr(os, "sched_getaffinity", given.__getitem__, raising=False)
+    assert parallel.processes_here(1, alone=True) == 3
+
+
+def test_on_a_mac_every_processor_is_taken(monkeypatch):
+    monkeypatch.delattr(os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 7)
+    assert parallel.processes_here(1, alone=True) == 7
+
+
+def test_work_beside_the_person_using_the_mac_leaves_them_two_processors(monkeypatch):
+    monkeypatch.delattr(os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 7)
+    assert parallel.processes_here(1) == 7 - parallel.FREE_PROCESSORS
+
+
+def test_a_computer_that_cannot_tell_its_processors_is_given_one_process(monkeypatch):
+    monkeypatch.delattr(os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: None)  # as Python says it may
+    assert parallel.processes_here(1, alone=True) == 1
+
+
 def added_to_the_shared(item):
     """Runs in a spawned process."""
     return parallel.shared() + item, os.getpid()
@@ -51,6 +79,10 @@ def test_every_item_is_done_in_processes_of_their_own_in_the_order_of_the_items(
     done = parallel.spread(added_to_the_shared, [3, 1, 2], GB, shared=10)
     assert [result for result, _ in done] == [13, 11, 12]
     assert os.getpid() not in {process for _, process in done}
+
+
+def test_no_items_are_no_results():
+    assert parallel.spread(added_to_the_shared, [], GB, shared=10) == []
 
 
 def sleeps(seconds):

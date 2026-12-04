@@ -1,6 +1,6 @@
 """How a song plays, stem by stem: the infinite jukebox (jukebox.Jukebox) takes it on from beat
-to beat without end, and the state the music follows changes only which of its stems are heard,
-as MBUX Sound Drive mixed its songs.
+to beat without end, and the state the music follows changes which of its stems are heard, as
+MBUX Sound Drive mixed its songs, and whether the music is occluded (realtime.occlusion).
 
 In focus every stem plays as the song was mixed; at rest only its bed, and the jukebox plays only
 the beats it carries (song_analysis.rest_of), so that the rest of the music is always there. A
@@ -22,6 +22,13 @@ JUMP_FADE_S before it, each as much as the other is not: what is joined sounds a
 add up to as loud as either, and nothing is cut. The way ahead is planned at least
 AHEAD_S on, so that the pauses of the vocals are known along it.
 
+The music is occluded at rest and unoccluded in focus. The occlusion lifts over the beat the
+instruments come in at, the direct path rising on their equal-power curve, so that the music is
+clear as soon as they are heard; it sets in over OCCLUSION_S from the beat they leave at, slower,
+the occlusion rising on that curve (Share), so that the high frequencies fall from the beat on,
+evenly in decibels, and vocals still singing on to their pause sink into the music with them. It
+turns from wherever it is, as the gains do.
+
 It is driven by the output: each call renders the next frames, of any number, the same audio
 whatever they are cut into, and measures each stem as it played it (session_format.METER). The
 state wanted is set from another thread and taken up at the next beat.
@@ -33,6 +40,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from adamus.realtime.jukebox import Jukebox
+from adamus.realtime.occlusion import Occlusion, direct_in
 from adamus.session_format import (
     JUMP,
     METER,
@@ -55,6 +63,9 @@ VOCAL_FADE_S = 0.1
 MAX_WAIT_S = 8.0
 OUT_WAIT_S = 3.0
 SLOW_FADE_S = 2.0  # 3 s was heard as singing on, a dB-even 1.5 s as worse (2026-12-01)
+# The longest the music takes to change where it does not wait for a pause; occlusion sets in over
+# it, slower than the instruments leave, but not so slow that rest would be heard as focus.
+OCCLUSION_S = SLOW_FADE_S
 LOW, HIGH, GAIN = (METER.index(column) for column in ("low", "high", "gain"))
 JUMP_FADE_S = 0.02  # long enough not to click, short enough to end before the beat sounds
 AHEAD_S = MAX_WAIT_S + SLOW_FADE_S
@@ -85,10 +96,22 @@ class Move:
         return np.sqrt(self.start**2 * (1 - x) + self.end**2 * x)
 
 
+class Share(Move):
+    """The share of the music heard on the direct path (realtime.occlusion) going from
+    ``start`` to ``end``: what comes in rising on the equal-power curve, the direct path as the
+    occlusion lifts and the occlusion, the rest of the share, as it sets in."""
+
+    def at(self, frames: np.ndarray | int) -> np.ndarray:
+        if self.end >= self.start:
+            return super().at(frames)
+        occlusion = Move(self.begin, self.length, 1 - self.start, 1 - self.end)
+        return 1 - occlusion.at(frames)
+
+
 class Mixer:
-    """Renders a song in stems at ``rate`` [frames x 2], mixed as described above. The stems
-    are 16-bit, all as long, in the song's order (song_library.stems_in); ``rng`` draws the way
-    the jukebox takes."""
+    """Renders a song in stems at ``rate`` [frames x 2], mixed as described above and occluded
+    by ``occlusion``. The stems are 16-bit, all as long, in the song's order
+    (song_library.stems_in); ``rng`` draws the way the jukebox takes."""
 
     def __init__(
         self,
@@ -96,8 +119,10 @@ class Mixer:
         rate: int,
         analysis: Analysis,
         rng: np.random.Generator,
+        occlusion: Occlusion,
     ) -> None:
         self._stems = stems
+        self._occlusion = occlusion
         self._rate = rate
         frames = len(next(iter(stems.values())))
         self._beats = np.minimum(np.round(np.array(analysis.beats) * rate).astype(int), frames)
@@ -114,6 +139,7 @@ class Mixer:
         self._at = int(self._beats[self.jukebox.first])  # the next frame of the song to play
         self._rendered = 0  # frames
         self._moves = {name: still(gain_of(name, MUSIC_STARTS, self.rest)) for name in stems}
+        self._direct = Share(0, 1, direct_in(MUSIC_STARTS), direct_in(MUSIC_STARTS))
         self._vocals_due: tuple[int, int, float] | None = None  # output frame, length, gain
         self._meter = StemMeter(len(stems), rate)
         self.decisions: queue.SimpleQueue[Decision] = queue.SimpleQueue()
@@ -138,8 +164,9 @@ class Mixer:
             self._happen()
         return np.clip(out, -1.0, 1.0, out=out)  # the stems added up as their song was mixed
 
-    def measured(self) -> np.ndarray:
-        """The rows of the stems' meter (session_format.METER) since the last call."""
+    def measured(self) -> tuple[np.ndarray, np.ndarray]:
+        """The rows of the stems' meter (session_format.METER), and how occluded the music was
+        at the end of each (session_format), since the last call."""
         return self._meter.taken()
 
     # --- the way through the song ---------------------------------------------------------
@@ -203,7 +230,9 @@ class Mixer:
                 sound = sound * leaving + from_frame(stem, into, count) * gain * coming
             part += sound
             played.append(sound.mean(axis=1))
-        self._meter.measure(played, frames, [self._moves[name] for name in self._stems])
+        part[:] = self._occlusion.apply(part, self._direct.at(frames))
+        moves = [self._moves[name] for name in self._stems]
+        self._meter.measure(played, frames, moves, self._direct)
 
     def _fading(self, count: int) -> tuple[int, np.ndarray, np.ndarray] | None:
         """Within the fade into the beat jumped to, for the next ``count`` frames: the frame of
@@ -240,6 +269,10 @@ class Mixer:
             gain = gain_of(name, wanted, self.rest)
             if name != VOICE and gain != self._moves[name].end:
                 self._move(name, gain, length)
+        direct = direct_in(wanted)
+        if direct != self._direct.end:
+            frames = length if direct > self._direct.end else round(OCCLUSION_S * self._rate)
+            self._direct = toward(self._direct, direct, self._rendered, frames)
         if wanted != self._playing:
             self._playing = wanted
             self._decide(SWITCH, wanted)
@@ -317,7 +350,7 @@ class Mixer:
                     found[-1] = (found[-1][0], end)
                 else:
                     found.append((begin, end))
-        return [pause for pause in found if pause[1] > self._rendered]
+        return found  # each within the way ahead, which begins now: none is over
 
     def _cut_ahead(self) -> int | None:
         """Where in the output the first jump ahead within MAX_WAIT_S that does not keep the
@@ -340,8 +373,7 @@ class Mixer:
 
     def _move(self, name: str, gain: float, frames: int) -> None:
         """Move the gain of the stem ``name`` from where it is to ``gain`` over ``frames``."""
-        now = float(self._moves[name].at(self._rendered))
-        self._moves[name] = Move(self._rendered, max(frames, 1), now, gain)
+        self._moves[name] = toward(self._moves[name], gain, self._rendered, frames)
 
     def _decide(self, kind: str, state: str) -> None:
         self.decisions.put(Decision(kind, state, self._at / self._rate))
@@ -350,22 +382,29 @@ class Mixer:
 class StemMeter:
     """How each of ``stems`` stems played, slice by slice of the output at ``rate``: METER_HZ
     rows a second, whatever the rate, each its lowest and highest sample and its gain at the end
-    of the slice (session_format.METER), the same whatever blocks it is measured in."""
+    of the slice (session_format.METER), and how occluded the music was then, the same whatever
+    blocks it is measured in."""
 
     def __init__(self, stems: int, rate: int) -> None:
         self._rate = rate
         self._rows = 0  # measured whole
         self._row = np.zeros((stems, len(METER)), dtype=np.float32)
         self._measured: list[np.ndarray] = []
+        self._occlusion: list[float] = []
 
-    def taken(self) -> np.ndarray:
-        """The rows measured whole since the last call [rows x stems * METER]."""
+    def taken(self) -> tuple[np.ndarray, np.ndarray]:
+        """The rows measured whole since the last call [rows x stems * METER], and how occluded
+        the music was at the end of each [rows]."""
         rows = np.array(self._measured, dtype=np.float32).reshape(-1, self._row.size)
-        self._measured = []
-        return rows
+        occlusion = np.array(self._occlusion, dtype=np.float32)
+        self._measured, self._occlusion = [], []
+        return rows, occlusion
 
-    def measure(self, played: list[np.ndarray], frames: np.ndarray, gains: list[Move]) -> None:
-        """Each stem as ``played`` on ``frames`` of the output, at the ``gains`` it played at."""
+    def measure(
+        self, played: list[np.ndarray], frames: np.ndarray, gains: list[Move], direct: Move
+    ) -> None:
+        """Each stem as ``played`` on ``frames`` of the output, at the ``gains`` it played at,
+        the music heard on the direct path as much as ``direct`` says."""
         done = 0
         for _ in range(len(frames)):  # each turn measures at least a frame
             if done == len(frames):
@@ -383,6 +422,7 @@ class StemMeter:
                 for row, gain in zip(self._row, gains, strict=True):
                     row[GAIN] = float(gain.at(end - 1))
                 self._measured.append(self._row.ravel().copy())
+                self._occlusion.append(1.0 - float(direct.at(end - 1)))
                 self._rows += 1
 
     def _row_begins(self, row: int) -> int:
@@ -395,6 +435,12 @@ def from_frame(stem: np.ndarray, frame: int, count: int) -> np.ndarray:
     before = max(0, -frame)
     return np.concatenate([np.zeros((min(before, count), stem.shape[1]), dtype=stem.dtype),
                            stem[max(frame, 0) : max(frame + count, 0)]])  # fmt: skip
+
+
+def toward[Moving: Move](move: Moving, end: float, at: int, frames: int) -> Moving:
+    """From where ``move`` is at frame ``at`` of the output to ``end`` over ``frames``, on its
+    own curve."""
+    return type(move)(at, max(frames, 1), float(move.at(at)), end)
 
 
 def still(gain: float) -> Move:

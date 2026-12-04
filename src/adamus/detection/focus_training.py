@@ -115,7 +115,7 @@ def signal_of(person: Path) -> tuple[np.ndarray, np.ndarray, float]:
     grid = stamps[0] + np.arange(int((stamps[-1] - stamps[0]) * c.DETECTOR_FS)) / c.DETECTOR_FS
     rows = [COLUMNS.index(name) for name in c.DETECTOR_ELECTRODES]
     signal = np.stack([np.interp(grid, stamps, raw[row]) for row in rows])
-    after = np.clip(np.searchsorted(stamps, grid, side="right"), 1, len(stamps) - 1)
+    after = np.searchsorted(stamps, grid, side="right")  # within: the grid lies inside the stamps
     hole = stamps[after] - stamps[after - 1] > HOLE_S  # the gap each grid point falls into
     return signal, hole, float(grid[0])
 
@@ -236,8 +236,8 @@ def fit_logistic(x: np.ndarray, y: np.ndarray) -> dict[str, np.ndarray]:
     mean, scale = x.mean(axis=0), x.std(axis=0)
     scale[scale == 0] = 1.0
     z = (x - mean) / scale
-    counts = np.bincount(y, minlength=2)
-    weights = np.where(y == 1, len(y) / (2 * counts[1]), len(y) / (2 * counts[0]))
+    focus = np.count_nonzero(y)
+    weights = np.where(y == 1, len(y) / (2 * focus), len(y) / (2 * (len(y) - focus)))
     start = np.zeros(z.shape[1] + 1)
     fitted = minimize(
         penalised_loss, start, args=(z, y, weights), jac=True, method="L-BFGS-B",

@@ -4,6 +4,7 @@
 # pyright: reportPrivateUsage=false
 
 import json
+import re
 import shutil
 import threading
 import time
@@ -15,6 +16,7 @@ from fastapi.testclient import TestClient
 from adamus import constants as c
 from adamus.activity_log import ActivityLog
 from adamus.evaluation.session_reader import load_session_folder
+from adamus.server import api as api_module
 from adamus.server.api import (
     MAX_PAGE,
     TOKEN_HEADER,
@@ -22,17 +24,19 @@ from adamus.server.api import (
     create_api,
     create_app,
 )
+from adamus.server.api_models import RunState
 from adamus.server.dashboard import PENDING
 from adamus.server.electrodes import electrodes_of, head_model
 from adamus.server.excerpt import excerpt_of
 from adamus.server.new_session import NAME_HINT, NewSession
 from adamus.server.session_catalogue import SessionCatalogue
 from adamus.server.session_runner import SessionRunner
-from adamus.server.song_adder import BUSY, SongAdder
+from adamus.server.song_adder import SongAdder
 from adamus.server.timeline import session_tracks
-from adamus.song_library import AUDIO_FILE, SEPARATING, stem_file
+from adamus.song_library import AUDIO_FILE, stem_file
 from tests.support import synthetic_songs
 from tests.support.finished_sessions import synthetic_signals
+from tests.support.project_paths import ROOT
 from tests.support.stand_in_devices import SPEAKERS, TV
 from tests.support.stand_in_machine import StandInMachine
 from tests.support.stand_in_preflight import Checked
@@ -80,6 +84,13 @@ class TestToken:
         sound = f"/api/sessions/{api.session_id}/tracks/music/sound"  # a player sends no header
         assert bare.get(f"{sound}?token={TOKEN}").status_code == 200
         assert bare.get(f"{sound}?token=guess").status_code == 404
+
+    def test_the_token_is_taken_in_the_header_the_app_sends_it_in(self, api):
+        """As the app names it (APIClient.tokenHeader)."""
+        client = (ROOT / "src/ui/AdaMus/API/APIClient.swift").read_text(encoding="utf-8")
+        (header,) = re.findall(r'static let tokenHeader = "([^"]+)"', client)
+        given = {header: TOKEN}
+        assert TestClient(api.client.app).get("/api/run", headers=given).status_code == 200
 
     @pytest.mark.parametrize("path", ["/openapi.json", "/docs", "/redoc"])
     def test_no_description_of_the_api_is_given_without_the_token(self, api, path):
@@ -192,6 +203,16 @@ class TestSessions:
             "no session 20200101-000000_x",
         )
 
+    def test_the_timeline_of_a_session_is_read_once_however_often_it_is_asked_for(
+        self, api, monkeypatch
+    ):
+        read = []
+        monkeypatch.setattr(api_module, "session_tracks", lambda folder: read.append(folder)
+                            or session_tracks(folder))  # fmt: skip
+        for _ in range(3):
+            assert api.client.get(f"/api/sessions/{api.session_id}/timeline").status_code == 200
+        assert len(read) == 1
+
     def test_each_session_shows_its_own_timeline_one_after_another(self, api, played):  # noqa: F811
         other = "20261110-160000_S02"
         shutil.copytree(played.directory, api.folder / "sessions" / other)
@@ -242,7 +263,8 @@ class TestSessions:
     def test_the_song_a_session_played_is_its_own_copy_its_sound_and_picture(self, api):
         kept = api.folder / "sessions" / api.session_id / c.SONG_DIR
         path = f"/api/sessions/{api.session_id}/song"
-        assert api.client.get(path + "/cover").status_code == 404  # the stand-in song carried none
+        none = api.client.get(path + "/cover")  # the stand-in song carried none
+        assert (none.status_code, none.json()["detail"]) == (404, "the song carries no picture")
         (kept / "cover.jpg").write_bytes(b"a picture")
         bare = TestClient(api.client.app)  # as a player and an image ask: without a header
         answer = bare.get(f"{path}/cover?token={TOKEN}")
@@ -252,8 +274,12 @@ class TestSessions:
         sound = bare.get(f"{path}/sound?token={TOKEN}", headers={"Range": "bytes=0-99"})
         assert (sound.status_code, sound.headers["content-type"]) == (206, "audio/mp4")
         assert sound.content == (kept / AUDIO_FILE).read_bytes()[:100]  # played from anywhere
+        (kept / AUDIO_FILE).unlink()
+        lost = api.client.get(path + "/sound")
+        assert (lost.status_code, lost.json()["detail"]) == (404, f"no {AUDIO_FILE}")
         shutil.rmtree(kept)
-        assert api.client.get(path + "/sound").status_code == 404
+        gone = api.client.get(path + "/sound")
+        assert (gone.status_code, gone.json()["detail"]) == (404, "the session kept no song")
 
     @pytest.mark.parametrize("track", ["signal-AF7", "protocol", "nothing", "stem-drums"])
     def test_a_track_that_is_not_the_music_has_no_sound(self, api, track):
@@ -389,8 +415,9 @@ class TestNewSession:
 
     @pytest.mark.parametrize("phase", ["running", "finishing"])
     def test_the_phase_of_a_run_is_told_as_it_is(self, api, phase):
+        """As one of the phases the API declares, which are those the app knows."""
         api.runner._set(phase)
-        assert api.client.get("/api/run").json()["phase"] == phase
+        assert RunState.model_validate(api.client.get("/api/run").json()).phase == phase
 
     def test_a_session_with_the_headset_is_asked_for_without_a_recording(self, api):
         """As the app asks: a value it does not have it leaves out."""
@@ -402,6 +429,12 @@ class TestNewSession:
             "output": SPEAKERS,
         }
         assert api.client.post("/api/run", json=request).status_code == 202
+
+    def test_while_a_session_runs_that_is_what_a_new_one_waits_for_whatever_else_goes_on(self, api):
+        api.runner._set("running")
+        api.runner._looking = True  # were the headset looked for meanwhile
+        answer = api.client.post("/api/run", json=recording_request())
+        assert (answer.status_code, answer.json()["detail"]) == (409, "a session is running")
 
     def test_while_the_last_session_is_finished_a_new_one_waits_for_it(self, api):
         api.runner._set("finishing")  # its recording stored, its metrics computed
@@ -478,7 +511,8 @@ class TestAudioOutput:
     def test_the_outputs_of_the_mac_and_the_one_the_system_plays_on(self, api):
         outputs = api.client.get("/api/audio-outputs").json()
         assert outputs["outputs"] == [{"id": TV, "title": TV}, {"id": SPEAKERS, "title": SPEAKERS}]
-        assert outputs["system"] == SPEAKERS and outputs["hint"]
+        hint = "Connect headphones or speakers and look again."  # as the form says it
+        assert outputs["system"] == SPEAKERS and outputs["hint"] == hint
 
     def test_a_mac_that_plays_on_no_output(self, api):
         api.machine.audio, api.machine.outputs = None, []
@@ -549,15 +583,21 @@ class TestSongs:
 
     def test_a_song_being_added_says_how_far_it_is_and_is_cancelled(self, api, monkeypatch):
         """Held after the first window of its separation, until it is cancelled."""
-        assert api.client.get("/api/adding").status_code == 404  # none yet
+        none = api.client.get("/api/adding")
+        assert (none.status_code, none.json()["detail"]) == (404, "no song is being added")
         held = synthetic_songs.held_after_first_window(lambda: True, LOOK_AGAIN_S)
         synthetic_songs.separating(monkeypatch, held)
         started = api.client.post("/api/adding", json={"path": str(synthetic_songs.TAGGED)})
         assert started.status_code == 200 and started.json()["ended"] is False
+        assert started.json()["step"] == "Reading the recording…"  # as the app shows it
         going = followed(api, lambda adding: adding["done"] is not None)
-        assert going["step"] == SEPARATING and 0 < going["done"] < 1 and going["seconds_left"] >= 0
+        assert going["step"] == "Separating the stems…"
+        assert 0 < going["done"] < 1 and going["seconds_left"] >= 0
         again = api.client.post("/api/adding", json={"path": str(synthetic_songs.TAGGED)})
-        assert (again.status_code, again.json()["detail"]) == (409, BUSY)
+        assert (again.status_code, again.json()["detail"]) == (
+            409,
+            "A song is being added already.",
+        )  # as the operator reads it
         assert api.client.delete("/api/adding").status_code == 204  # at once
         cancelled = followed(api, lambda adding: adding["ended"])
         assert (cancelled["draft"], cancelled["problem"]) == (None, None)
@@ -611,8 +651,10 @@ class TestSongs:
             stem = bare.get(f"/api/songs/{SONG}/stems/{track}/sound?token={TOKEN}")
             assert stem.status_code == 200 and stem.headers["content-type"] == "audio/mp4"
             assert stem.content == stem_file(api.song, name).read_bytes()
-        assert (
-            bare.get(f"/api/songs/{SONG}/stems/{len(STEMS)}/sound?token={TOKEN}").status_code == 404
+        beyond = bare.get(f"/api/songs/{SONG}/stems/{len(STEMS)}/sound?token={TOKEN}")
+        assert (beyond.status_code, beyond.json()["detail"]) == (
+            404,
+            f"the song has no stem {len(STEMS)}",
         )
         cover = bare.get(f"/api/songs/{SONG}/cover?token={TOKEN}")
         assert (cover.status_code, cover.headers["content-type"]) == (200, "image/png")

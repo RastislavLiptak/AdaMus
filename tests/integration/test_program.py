@@ -145,8 +145,9 @@ def test_the_server_stops_with_the_program(program):
         operator.call("GET", "/api/run")
 
     assert operate(program, actions) == 0
-    with pytest.raises(urllib.error.URLError):
+    with pytest.raises(urllib.error.URLError) as refused:
         urllib.request.urlopen(seen["address"] + "/api/run", timeout=WAIT_S)
+    assert isinstance(refused.value.reason, ConnectionRefusedError)  # nothing answers, not 404
 
 
 def test_what_failed_is_told_with_how_to_fix_it_and_the_program_ends(program):
@@ -266,8 +267,13 @@ def test_ctrl_c_during_the_checks_ends_the_program_normally(program, monkeypatch
 
 def test_ctrl_c_while_the_api_answers_ends_the_program(program):
     def press_ctrl_c():
-        wait_until(program.ready, "the program did not get ready", WAIT_S)
+        try:
+            wait_until(program.ready, "the program did not get ready", WAIT_S)
+        except AssertionError:
+            program.app.close()  # so that it ends, and the test fails below rather than hangs
+            raise
         os.kill(os.getpid(), signal.SIGINT)
 
     threading.Thread(target=press_ctrl_c, daemon=True).start()
     assert program.start(app_ends_when_ready=False) == 0
+    assert program.ready() is not None  # it was answering when it was interrupted

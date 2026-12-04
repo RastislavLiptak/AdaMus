@@ -6,12 +6,14 @@ interrupted and the time it keeps; run with stand-in devices."""
 # pyright: reportPrivateUsage=false
 
 import json
+import logging
 import os
 import signal
 
 import numpy as np
 import pytest
 
+import adamus
 from adamus import constants as c
 from adamus.config import load_config
 from adamus.detection import focus_control
@@ -19,6 +21,7 @@ from adamus.detection.focus_detector import load_models
 from adamus.detection.signal_processing import Steps
 from adamus.errors import AdamusError
 from adamus.realtime import session_recorder
+from adamus.realtime.song_mixer import Decision
 from adamus.session_format import (
     JUMP,
     REASON_END_OF_STREAM,
@@ -29,6 +32,7 @@ from adamus.session_format import (
     VOCALS_CHANGE,
     Event,
     Meta,
+    read_music_line,
 )
 from tests.support.finished_sessions import (
     CONTEXT,
@@ -47,6 +51,8 @@ from tests.support.short_sessions import (
     short_session,
 )
 from tests.support.stand_in_devices import (
+    MAKEUP,
+    REST,
     SPEAKERS,
     StandInClock,
     StandInMusic,
@@ -84,7 +90,8 @@ class TestSessionFrame:
     def test_the_music_starts_at_rest_into_the_recording_of_the_session_and_stops_once(self, short):
         assert short.music.recording == short.directory / c.FILE_AUDIO
         assert (short.music.started, short.music.stopped) == (1, 1)
-        assert short.events_of("MUSIC_START")
+        (began,) = short.events_of("MUSIC_START")
+        assert (began["rest"], began["makeup"]) == (REST, MAKEUP)  # how it plays at rest
         first = short.music_lines[0]
         assert (first["kind"], first["state"]) == ("start", c.REST)
 
@@ -104,6 +111,44 @@ class TestSessionFrame:
         kinds = {START, SWITCH, VOCALS_CHANGE, JUMP}
         assert {line["kind"] for line in did} <= kinds
 
+    def test_what_the_music_did_is_logged_within_a_look_of_when_it_did_it(self, tmp_path):
+        """Its start, and each switch at the step that told it, as the clock of the session
+        keeps time."""
+        clock, noted = StandInClock(), []
+
+        class Noting(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                noted.append((clock.now(), record.getMessage()))
+
+        noting, config = Noting(), config_with(SHORT)
+        logging.getLogger(adamus.__name__).addHandler(noting)
+        try:
+            session = FinishedSession(tmp_path, config, synthetic_matrix(SHORT), clock=clock)
+        finally:
+            logging.getLogger(adamus.__name__).removeHandler(noting)
+        logged = [at for at, said in noted if read_music_line(said) is not None]
+        did, playing = [session.events_of("MUSIC_START")[0]["t"]], c.REST
+        for tick in session.ticks:
+            if tick["told"] not in (None, playing):
+                did.append(tick["t_sent"])
+                playing = tick["told"]
+        assert len(logged) == len(did) > 1
+        assert all(0 < late < config.poll_s for late in np.subtract(logged, did))
+
+    def test_what_the_music_did_after_the_last_look_at_it_is_logged_too(self, tmp_path):
+        """As the jukebox of the player may jump between the last look of the session and the
+        end of the music."""
+        jumped_s = 12.5
+
+        class JumpingAtTheEnd(StandInMusic):
+            def stop(self):
+                self._made.append(Decision(JUMP, self._playing, jumped_s))
+                super().stop()
+
+        session = with_music(tmp_path, JumpingAtTheEnd, SHORT)
+        last = session.music_lines[-1]
+        assert (last["kind"], last["song_s"]) == (JUMP, jumped_s)
+
     def test_the_music_starts_only_once_the_stream_has_started(self, short):
         """Opening a headset can take a while; the music must not play meanwhile."""
         (stream,) = short.events_of("STREAM_START")
@@ -122,7 +167,7 @@ class TestSessionFrame:
         assert {path.name for path in short.directory.iterdir()} == {
             "config.yaml", "focus_model.json", "meta.json", "raw.csv", "filtered.f32",
             "ticks.jsonl", "events.jsonl", "adamus.log", "song", "audio.wav",
-            "stems.f32",
+            "stems.f32", "occlusion.f32",
         }  # fmt: skip
         assert short.directory.name.endswith("_S01")
 

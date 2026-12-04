@@ -2,7 +2,10 @@
 
 import ast
 import os
+import queue
+import shutil
 import textwrap
+import threading
 import time
 from pathlib import Path
 
@@ -134,16 +137,24 @@ class TestMutants:
             )
         )
         at_import = sorted(
-            (m.lines[0], m.change, m.runs_at_import) for m in mutants_of(module, tmp_path)
+            (m.lines[0], m.change, m.runs_at_import, m.names) for m in mutants_of(module, tmp_path)
         )
-        assert at_import == [
-            (2, "10 became 11", True),
-            (6, "3 became 4", True),
-            (8, "1 became 2", True),  # a default value is computed when the module is imported
-            (9, "+ became -", False),
-            (9, "+ became -", False),
-            (9, "returns None", False),
+        assert at_import == [  # and what they change: the names bound, the classes they are in
+            (2, "10 became 11", True, ("LIMIT",)),
+            (6, "3 became 4", True, ("size", "Box")),
+            (8, "1 became 2", True, ("grown", "Box")),  # a default value: computed at import
+            (9, "+ became -", False, ()),
+            (9, "+ became -", False, ()),
+            (9, "returns None", False, ()),
         ]
+
+    def test_a_mutant_at_import_in_a_block_changes_the_names_bound_in_it(self, tmp_path):
+        (tmp_path / "pkg").mkdir()
+        module = tmp_path / "pkg" / "module.py"
+        module.write_text("import os\nif os.name:\n    A, (B, C) = 1, (2, 3)\nelse:\n    D = 4\n")
+        names = {(m.lines[0], m.change): m.names for m in mutants_of(module, tmp_path)}
+        assert names[(2, "condition negated")] == ("A", "B", "C", "D")
+        assert names[(3, "1 became 2")] == ("A", "B", "C")
 
     def test_statement_over_several_lines_is_known_by_all_of_them(self, tmp_path):
         (tmp_path / "pkg").mkdir()
@@ -219,6 +230,119 @@ def test_whole_run_tells_killed_mutants_from_survivors(tiny_project, capsys):
     assert "return value < 3" in (tiny_project.source / "tiny" / "numbers.py").read_text()
 
 
+def test_a_mutant_at_import_is_tested_by_the_tests_using_what_it_changes_not_by_all(
+    tiny_project,
+):
+    """All the tests in one process would take more memory than a mutant may: 10 became 11
+    is tested by the test of clipped, which uses LIMIT, and never by the other file's."""
+    ran = tiny_project.root / "ran.txt"
+    (tiny_project.root / "tests" / "test_a_first.py").write_text(
+        f"def test_not_of_limit():\n    open({str(ran)!r}, 'a').write('ran')\n"
+    )
+    results = mutation_testing.run(
+        tiny_project, [tiny_project.source / "tiny" / "numbers.py"], workers=1
+    )
+    verdicts = {(mutant.lines[0], mutant.change): verdict for mutant, verdict in results}
+    assert verdicts[(2, "10 became 11")] == KILLED
+    # Before any mutant only: when the tests were run, and when the memory of its file was measured.
+    assert ran.read_text() == "ranran"
+
+
+def test_a_mutant_at_import_is_tested_by_the_tests_using_what_its_names_are_handed_on_to(
+    tiny_project,
+):
+    """LIMIT is used only at import, to make TOP, the default of an argument: the test that
+    calls with that default catches 10 became 11, and the other file is never run."""
+    (tiny_project.source / "tiny" / "numbers.py").write_text(
+        textwrap.dedent(
+            """
+            LIMIT = 10
+            TOP = LIMIT * 2
+
+
+            def clipped(value, top=TOP):
+                return min(value, top)
+            """
+        )
+    )
+    (tiny_project.root / "tests" / "test_numbers.py").write_text(
+        "from tiny.numbers import clipped\n\n\ndef test_clipped():\n    assert clipped(50) == 20\n"
+    )
+    ran = tiny_project.root / "ran.txt"
+    (tiny_project.root / "tests" / "test_a_first.py").write_text(
+        f"def test_of_nothing():\n    open({str(ran)!r}, 'a').write('ran')\n"
+    )
+    results = mutation_testing.run(
+        tiny_project, [tiny_project.source / "tiny" / "numbers.py"], workers=1
+    )
+    verdicts = {(mutant.lines[0], mutant.change): verdict for mutant, verdict in results}
+    assert verdicts[(2, "10 became 11")] == KILLED
+    # Before any mutant only: when the tests were run, and when the memory of its file was measured.
+    assert ran.read_text() == "ranran"
+
+
+def test_a_mutant_at_import_binding_no_name_is_tested_by_every_test_file(tiny_project):
+    (tiny_project.source / "tiny" / "numbers.py").write_text(
+        textwrap.dedent(
+            """
+            import sys
+
+            sys.modules[__name__].ready = True
+
+
+            def clipped(value):
+                return min(value, 10)
+            """
+        )
+    )
+    (tiny_project.root / "tests" / "test_ready.py").write_text(
+        "from tiny import numbers\n\n\ndef test_ready():\n    assert numbers.ready\n"
+    )
+    (tiny_project.root / "tests" / "test_numbers.py").write_text(
+        "from tiny.numbers import clipped\n\n\ndef test_clipped():\n    assert clipped(50) == 10\n"
+    )
+    results = mutation_testing.run(
+        tiny_project, [tiny_project.source / "tiny" / "numbers.py"], workers=1
+    )
+    verdicts = {(mutant.lines[0], mutant.change): verdict for mutant, verdict in results}
+    assert verdicts[(4, "True became False")] == KILLED
+
+
+def test_a_line_run_only_by_a_program_or_a_pool_a_test_starts_is_tested_by_that_test(
+    tiny_project,
+):
+    """Not "no test runs this line": the tests that start them are known, and run."""
+    (tiny_project.root / "tests" / "test_numbers.py").write_text(
+        textwrap.dedent(
+            """
+            import multiprocessing
+            import subprocess
+            import sys
+
+            from tiny.numbers import is_small
+
+
+            def test_clipped_in_a_program():
+                code = "from tiny.numbers import clipped; print(clipped(50), clipped(5))"
+                said = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+                assert said.stdout.split() == ["10", "5"]
+
+
+            def test_is_small_in_a_pool():
+                with multiprocessing.get_context("spawn").Pool(1) as pool:
+                    assert pool.map(is_small, [1, 7]) == [True, False]
+            """
+        )
+    )
+    results = mutation_testing.run(
+        tiny_project, [tiny_project.source / "tiny" / "numbers.py"], workers=1
+    )
+    verdicts = {(mutant.lines[0], mutant.change): verdict for mutant, verdict in results}
+    assert verdicts[(6, "returns None")] == KILLED
+    assert verdicts[(10, "returns None")] == KILLED
+    assert verdicts[(14, "+ became -")] == NOT_RUN  # unused: no process runs it
+
+
 def test_tests_that_fail_before_any_mutant_stop_the_run(tiny_project):
     (tiny_project.root / "tests" / "test_broken.py").write_text("def test_no():\n    assert 0\n")
     with pytest.raises(SystemExit, match="the tests must pass before mutation testing"):
@@ -252,10 +376,9 @@ def test_mutant_that_crashes_python_is_killed_without_a_crash_report(tiny_projec
     assert verdicts[(10, "or became and")] == KILLED  # reads memory at address 8: a crash
 
 
-def test_mutant_that_takes_ever_more_memory_is_stopped_and_counts_as_killed(
-    tiny_project, monkeypatch, capsys
-):
-    """A changed number turns a loop of three into an endless one that keeps memory."""
+def test_mutant_that_takes_ever_more_memory_is_stopped_and_counts_as_killed(tiny_project, capsys):
+    """A changed number turns a loop of three into an endless one that keeps memory: it grows
+    past twice what its tests took unchanged."""
     (tiny_project.source / "tiny" / "numbers.py").write_text(
         textwrap.dedent(
             """
@@ -271,7 +394,6 @@ def test_mutant_that_takes_ever_more_memory_is_stopped_and_counts_as_killed(
     (tiny_project.root / "tests" / "test_numbers.py").write_text(
         "from tiny.numbers import collect\n\n\ndef test_collect():\n    assert collect(3) == 3\n"
     )
-    monkeypatch.setattr(mutation_testing, "MEMORY_LIMIT", 300 * 1024**2)
     started = time.monotonic()
     results = mutation_testing.run(
         tiny_project, [tiny_project.source / "tiny" / "numbers.py"], workers=1
@@ -340,10 +462,107 @@ def test_what_the_tests_leave_in_the_temporary_folder_goes_with_the_run(
     assert not list(system_temporary.rglob("left_behind_*"))
 
 
+def test_the_files_the_tests_of_a_mutant_wrote_are_gone_before_the_next_is_tested(tiny_project):
+    """pytest keeps the folders of its last runs, and those of a run it thinks still goes on
+    for hours: mutant after mutant, they once filled the disk."""
+    (tiny_project.root / "tests" / "test_numbers.py").write_text(
+        textwrap.dedent(
+            """
+            from tiny.numbers import clipped, is_small
+
+
+            def test_clipped():
+                assert clipped(5) == 5 and clipped(50) == 10
+
+
+            def test_is_small(tmp_path):
+                earlier = list(tmp_path.parents[1].rglob("written_by_a_test"))
+                (tmp_path / "written_by_a_test").write_bytes(bytes(1024))
+                assert is_small(1) and not is_small(7) and not earlier
+            """
+        )
+    )
+    results = mutation_testing.run(
+        tiny_project, [tiny_project.source / "tiny" / "numbers.py"], workers=1
+    )
+    verdicts = {(mutant.lines[0], mutant.change): verdict for mutant, verdict in results}
+    assert verdicts[(10, "< became <=")] == verdicts[(10, "3 became 4")] == SURVIVED
+
+
+def test_a_mutant_may_take_twice_the_memory_its_largest_test_file_takes_unchanged(tiny_project):
+    """A test file that itself holds 300 MB is not taken for a mutant that grows: what each file
+    takes is measured, alone and unchanged, as the tests of a mutant are run."""
+    (tiny_project.root / "tests" / "test_large.py").write_text(
+        "def test_holds_much():\n    held = bytes(range(256)) * (300 * 4096)\n    assert held\n"
+    )
+    copies: queue.Queue[Path] = queue.Queue()
+    copies.put(tiny_project.root / "copy")
+    shutil.copytree(tiny_project.source, tiny_project.root / "copy")
+    files = ["tests/test_large.py", "tests/test_numbers.py"]
+    memory = mutation_testing.memory_of_test_files(tiny_project, files, copies, workers=1)
+    large, small = memory["tests/test_large.py"], memory["tests/test_numbers.py"]
+    assert large > 300 * 1024**2 > small > 0
+    assert mutation_testing.memory_taken(["tests/test_numbers.py::test_clipped"], memory) == small
+    mixed = ["tests/test_numbers.py::test_clipped", "tests/test_large.py"]
+    assert mutation_testing.memory_taken(mixed, memory) == large
+    assert mutation_testing.MEMORY_GROWTH == 2  # what a mutant may take, of that
+    assert copies.get() == tiny_project.root / "copy"  # given back
+
+
+def test_a_run_waits_until_the_memory_its_tests_take_is_free():
+    """Two runs of three gigabytes fit in eight side by side, a third waits for one to end;
+    one larger than all the memory takes it all, alone."""
+    budget = mutation_testing.MemoryBudget(8)
+    third_began = threading.Event()
+
+    def third():
+        budget.take(3)
+        third_began.set()
+
+    first, second = budget.take(3), budget.take(3)
+    waiting = threading.Thread(target=third)
+    waiting.start()
+    assert not third_began.wait(0.2) and budget.free == 2
+    budget.give_back(first)
+    waiting.join(5)
+    assert third_began.is_set() and budget.free == 2
+    budget.give_back(second)
+    budget.give_back(3)
+    assert budget.take(20) == 8 and budget.free == 0
+
+
+def test_a_test_file_that_fails_alone_stops_the_run(tiny_project):
+    """Run with the others it passes, alone it fails: against a mutant, which runs it alone, it
+    would fail whatever the mutant did, and the mutant would count as caught."""
+    (tiny_project.root / "tests" / "test_alone.py").write_text(
+        "import os\n\n\ndef test_needs_the_others():\n"
+        f"    assert {mutation_testing.CHILD_COVERAGE!r} in os.environ\n"
+    )
+    with pytest.raises(SystemExit, match="tests/test_alone.py must pass alone"):
+        mutation_testing.run(tiny_project, [tiny_project.source / "tiny" / "numbers.py"], workers=1)
+
+
 def test_memory_of_a_process_and_of_one_that_is_not_there():
     held = bytes(range(256)) * (200 * 4096)  # 200 MB that are written, so they count
     assert mutation_testing.memory_of(os.getpid()) > len(held)
     assert mutation_testing.memory_of(999_999_999) == 0
+
+
+def test_the_tests_of_a_mutant_may_take_twice_what_they_took_and_time_to_start():
+    times = {"tests/a.py::test_x": 2.0, "tests/a.py::test_y": 3.0, "tests/b.py::test_z": 40.0}
+    margin = mutation_testing.TIME_MARGIN_S
+    assert mutation_testing.limit(["tests/a.py::test_y"], times) == 6.0 + margin
+    assert mutation_testing.limit(["tests/a.py"], times) == 10.0 + margin  # a whole file
+
+
+def test_the_memory_of_a_process_on_linux_is_what_proc_tells(monkeypatch, tmp_path):
+    status = tmp_path / "status"
+    status.write_text("Name:\tpython\nVmPeak:\t 900 kB\nVmRSS:\t  512 kB\n")
+    monkeypatch.setattr(mutation_testing.sys, "platform", "linux")
+    monkeypatch.setattr(mutation_testing, "Path", lambda _: status)
+    assert mutation_testing.memory_of(1234) == 512 * 1024
+    status.unlink()
+    assert mutation_testing.memory_of(1234) == 0  # gone
 
 
 def test_the_slow_kinds_of_test_are_left_out():
@@ -397,8 +616,9 @@ class TestWhichTestsRunAMutant:
         )
         assert {verdict for _, verdict in results} == {KILLED}
         ran = (tiny_project.root / "tests" / "ran.txt").read_text().split()
-        assert ran.count("slow") == 1  # only while finding the tests of each line
-        assert ran.count("quick") == 1 + len(results)
+        # Before any mutant only: when finding the tests of each line, and the memory of each file.
+        assert ran.count("slow") == 2
+        assert ran.count("quick") == 2 + len(results)
 
     def test_a_survivor_of_the_tests_of_its_line_is_tried_by_the_rest_of_their_file(
         self, tiny_project

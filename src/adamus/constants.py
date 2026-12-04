@@ -72,6 +72,7 @@ FILE_TICKS = "ticks.jsonl"
 FILE_EVENTS = "events.jsonl"
 FILE_AUDIO = "audio.wav"  # the music as it was played
 FILE_STEMS = "stems.f32"  # how each stem of the music played (session_format.METER)
+FILE_OCCLUSION = "occlusion.f32"  # how occluded the music was (session_format)
 FILE_LOG = "adamus.log"
 FILE_METRICS = "metrics.json"
 FILE_ACTIVITY = "activity.jsonl"  # what the program did around this session

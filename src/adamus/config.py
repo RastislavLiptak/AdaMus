@@ -132,7 +132,7 @@ def _protocol(data: Any, problems: list[str]) -> list[Block]:
     is_list_of_lists = type(data) is list and all(type(item) is list for item in data)
     if not is_list_of_lists or not data or any(len(item) != 2 for item in data):
         problems.append("protocol: expected a non-empty list of [label, duration_s]")
-        return []
+        data = []  # no blocks to look at
     for index, (label, duration) in enumerate(data):
         last = index == len(data) - 1
         known = type(label) is str and label in c.BLOCK_MARKERS
