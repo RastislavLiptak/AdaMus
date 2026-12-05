@@ -20,7 +20,7 @@ from tests.support.stand_in_songs import ARTIST, SONG, place_song
 from tests.support.synthetic_songs import STEMS
 
 MUSE_2 = 38  # BrainFlow board id
-REST = rest_of(stand_in_songs.analysis()).gains  # how the stand-in song plays at rest
+REST = rest_of(stand_in_songs.analysis())  # how the stand-in song plays at rest
 MAKEUP = 1.25  # how much its bed is raised, occluded at rest
 NUDGE_S = 1e-6  # every reading of the stand-in clock moves it on by this much
 CHUNK = 64  # samples a poll of a stand-in source delivers at most

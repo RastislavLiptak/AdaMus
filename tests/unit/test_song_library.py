@@ -16,7 +16,8 @@ from tinytag import TinyTag
 from adamus import constants as c
 from adamus import song_library
 from adamus.errors import AdamusError
-from adamus.song_analysis import ANALYSIS_RATE, UNPLAYABLE
+from adamus.riffs import UNPLAYABLE
+from adamus.song_analysis import ANALYSIS_RATE
 from adamus.song_library import (
     AUDIO_FILE,
     DRAFT_OF,
@@ -272,7 +273,7 @@ def test_a_stem_silent_all_along_is_not_kept_one_heard_only_once_is(monkeypatch,
     assert set(analysis_in(folder).power) == {*synthetic.STEMS, "piano"}
 
 
-def test_a_song_whose_rest_could_not_play_on_without_end_is_no_song_and_leaves_no_draft(
+def test_a_song_whose_rest_has_no_riff_to_rest_on_is_no_song_and_leaves_no_draft(
     monkeypatch, library
 ):
     """Its only stem heard but before the song begins to sound: in none of its beats."""

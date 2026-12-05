@@ -1,8 +1,7 @@
 """Songs placed into a library as the library keeps them, without analysing a song: for the
 tests of what uses the library (the form, the API, the sessions), not of the library itself.
-The song is the synthetic one in stems, with the analysis its making tells: its beats, its
-pauses, every stem heard throughout, and one jump, from its last beat back to its first, so that
-the jukebox plays it whole again and again."""
+The song is the synthetic one in stems, with the analysis its making tells: its beats and bars,
+its pauses, every stem heard throughout, and how each sounds, as the analysis finds that."""
 
 import json
 import shutil
@@ -12,11 +11,12 @@ from pathlib import Path
 import numpy as np
 
 from adamus import constants as c
-from adamus.song_analysis import Analysis, beat_powers
+from adamus.song_analysis import Analysis, beat_features, beat_powers, heard_shares
 from adamus.song_library import AUDIO_FILE, FILE_ANALYSIS, stem_file, store
+from adamus.stems import bed_of
 from tests.support import synthetic_songs
 from tests.support.project_paths import ROOT
-from tests.support.synthetic_songs import STEMS
+from tests.support.synthetic_songs import BEATS_PER_BAR, STEMS
 
 SONG = "Stand-in Song"
 ARTIST = "Nobody"  # of the song the stand-in music plays
@@ -27,18 +27,21 @@ PICTURE = ROOT / "src/ui/AdaMus/Assets.xcassets/AppIcon.appiconset/icon_128x128.
 
 
 def analysis() -> Analysis:
-    """What is found in the synthetic song, as its analysis would find it: its beats, its last
-    leading back to its first, the pauses of its vocals, each stem heard all along, as high as
-    its tones and as loud as it is."""
-    beats = synthetic_songs.beat_times().tolist()
-    tracks = synthetic_songs.stems_audio()
+    """What is found in the synthetic song, as its analysis would find it: its beats and bars,
+    the pauses of its vocals, each stem heard all along, as high as its tones, as loud as it is
+    and sounding as it does, and the chords of its bed."""
+    beats = synthetic_songs.beat_times()
+    tracks = {name: synthetic_songs.stems_audio()[name] for name in STEMS}
+    unheard: dict[str, list[list[float]]] = {name: [] for name in STEMS}
+    bed = bed_of(heard_shares(beats.tolist(), unheard), synthetic_songs.REGISTER)
+    sound, harmony = beat_features(tracks, synthetic_songs.RATE, beats, bed)
     return Analysis(
-        beats=beats, jumps=[[len(beats) - 2, 0, 1]],
+        beats=beats.tolist(), downbeats=list(range(0, len(beats) - 1, BEATS_PER_BAR)),
         pauses=[list(pause) for pause in synthetic_songs.pauses()],
         gaps=[list(pause) for pause in synthetic_songs.pauses()],  # it sings no words
-        unheard={name: [] for name in STEMS}, register=synthetic_songs.REGISTER,
-        power={name: beat_powers(tracks[name], synthetic_songs.RATE, np.array(beats))
-               for name in STEMS},
+        unheard=unheard, register=synthetic_songs.REGISTER,
+        power={name: beat_powers(tracks[name], synthetic_songs.RATE, beats) for name in STEMS},
+        sound=sound, harmony=harmony,
     )  # fmt: skip
 
 

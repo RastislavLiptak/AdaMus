@@ -80,9 +80,9 @@ class SongPlayer:
         self._rate = int(sounddevice.query_devices(self._index)["default_samplerate"])
         self._library.copy(self._song_id, song)
         stems, analysis = stems_in(song, self._rate), analysis_in(song)
-        self.makeup = makeup_gain(stems, rest_of(analysis).gains, self._rate)
+        self.makeup = makeup_gain(stems, rest_of(analysis), self._rate)
         occlusion = Occlusion(self._rate, self.makeup)
-        self._mixer = Mixer(stems, self._rate, analysis, np.random.default_rng(), occlusion)
+        self._mixer = Mixer(stems, self._rate, analysis, occlusion)
 
     @property
     def rest(self) -> dict[str, float]:

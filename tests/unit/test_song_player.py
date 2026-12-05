@@ -134,7 +134,7 @@ def test_the_mixer_occludes_the_song_with_the_makeup_gain_of_its_bed(player, tmp
     monkeypatch.setattr(song_player, "Occlusion", Given)
     song = tmp_path / "song"
     player.prepare(song)
-    rest = rest_of(analysis_in(song)).gains
+    rest = rest_of(analysis_in(song))
     assert given == [makeup_gain(stems_in(song, DEVICE_RATE), rest, DEVICE_RATE)]
     assert given[0] > 1.0  # the bed loses loudness behind the partition
 
@@ -142,7 +142,7 @@ def test_the_mixer_occludes_the_song_with_the_makeup_gain_of_its_bed(player, tmp
 def test_the_stems_of_the_bed_are_told_as_loud_as_the_song_plays_them_at_rest(player, tmp_path):
     song = tmp_path / "song"
     player.prepare(song)
-    assert player.rest == rest_of(analysis_in(song)).gains
+    assert player.rest == rest_of(analysis_in(song))
 
 
 def test_how_each_stem_played_and_how_occluded_it_was_are_measured_beside_the_recording(
@@ -157,7 +157,7 @@ def test_how_each_stem_played_and_how_occluded_it_was_are_measured_beside_the_re
     assert len(rows) == 40 * BLOCK // (DEVICE_RATE // METER_HZ)  # every slice played
     assert np.array_equal(np.fromfile(occlusion, dtype=np.float32), np.ones(len(rows)))  # rest
     gains = dict(zip(STEMS, rows[-1, :, 2], strict=True))  # in the order of the song
-    rest = rest_of(stand_in_songs.analysis()).gains  # its bed: the bass and the other instruments
+    rest = rest_of(stand_in_songs.analysis())  # its bed: the bass and the other instruments
     assert gains == pytest.approx({name: rest.get(name, 0.0) for name in STEMS})  # as it began
     other, drums = (rows[:, STEMS.index(name)] for name in ("other", "drums"))
     assert np.all(other[:, 0] <= other[:, 1]) and other[:, 1].max() > 0

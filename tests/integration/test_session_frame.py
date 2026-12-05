@@ -136,7 +136,7 @@ class TestSessionFrame:
         assert all(0 < late < config.poll_s for late in np.subtract(logged, did))
 
     def test_what_the_music_did_after_the_last_look_at_it_is_logged_too(self, tmp_path):
-        """As the jukebox of the player may jump between the last look of the session and the
+        """As the music of the player may jump between the last look of the session and the
         end of the music."""
         jumped_s = 12.5
 

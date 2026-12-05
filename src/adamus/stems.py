@@ -8,9 +8,7 @@ comes and goes draws the ear, as a high and bright sound does, while a steady on
 (auditory salience). With fewer than BED_LEAST of them those heard the most join them, so that a
 melody plays over the foundation: the bass alone was too empty to be music, all but the drums
 and the vocals too full to be rest (2026-12-01). Whatever stems a song has, it has a bed: the
-drums and the vocals only in a song of nothing else. Where it must carry more for a part of the
-song to loop, the stems join it in the order they carry the rest (ranked), the drums and the
-vocals last, only where nothing else lets a part loop; how loud it plays at rest is
+drums and the vocals only in a song of nothing else; how loud it plays at rest is
 song_analysis.rest_of. In focus every stem plays (gain_of). The vocals (VOICE) change where they
 pause (realtime.song_mixer). The stems are shown the drums first, then the instruments, the
 vocals, any stem not named here (as a song a session keeps may have), and the other instruments
@@ -20,7 +18,7 @@ Measured on the 25 songs of MoisesDB as the separation gives them (2026-12-02), 
 each stem: the bass is heard in 88 % of a song with its spectrum centred at 134 Hz, the piano in
 92 % at 864 Hz, the guitar in 87 % at 1485 Hz; the other instruments (68 %, 1386 Hz) come and
 go. The bed is two or three stems, the bass with the piano, the guitar or the other instruments
-in 24 of the 25 songs; the jukebox plays 84 % of a song's beats on it (median, 50 % at least).
+in 24 of the 25 songs.
 """
 
 from adamus import constants as c

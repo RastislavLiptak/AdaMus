@@ -36,8 +36,9 @@ from tinytag import TinyTag, TinyTagException
 from adamus import constants as c
 from adamus import separation
 from adamus.errors import AdamusError
+from adamus.riffs import Riffs
 from adamus.separation import RATE, stems_of
-from adamus.song_analysis import ANALYSIS_RATE, Analysis, analyse, present_in, rest_of
+from adamus.song_analysis import ANALYSIS_RATE, Analysis, analyse, present_in
 
 AUDIO_FILE = "song.m4a"
 STEMS_DIR = "stems"
@@ -299,7 +300,7 @@ class Library:
             mixture, *each = (sound.mean(axis=1) for sound in decoded(files, ANALYSIS_RATE))
             mono = dict(zip(added.stems, each, strict=True))
             analysis = analyse(mixture, mono)
-            rest_of(analysis)  # a song the music could not play on without end is none
+            Riffs(analysis)  # a song whose rest has no riff is none
             write_whole(folder / FILE_ANALYSIS, json.dumps(asdict(analysis)))
             song, stems = loudness(mixture, mono, analysis.unheard)
             kept = {"title": added.title, "artist": added.artist,
