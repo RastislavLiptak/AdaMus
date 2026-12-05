@@ -16,6 +16,7 @@ import pytest
 from adamus import constants as c
 from adamus.realtime.occlusion import Occlusion
 from adamus.realtime.song_mixer import (
+    CARRY_S,
     JUMP_FADE_S,
     LEAD_S,
     LINE_WAIT_S,
@@ -48,8 +49,9 @@ LEVEL = FULL_SCALE // 2
 # to be the bed with the bass; the guitar not.
 REGISTER = {"drums": 3000.0, "bass": 100.0, "other": 500.0, "piano": 800.0, "guitar": 2000.0,
             "vocals": 2000.0}  # fmt: skip
-# How loud each sounds: the drums and the vocals loud over the rest, which plays at full
-POWER = {"drums": 1.0, "vocals": 1.0, "bass": 0.1, "other": 0.1, "piano": 0.1, "guitar": 0.1}
+# How loud each sounds: the drums and the vocals loud over the rest, which plays at full, alone:
+# 6.4 dB under the song, between REST_UNDER_DB and FAR_UNDER_DB
+POWER = {"drums": 1.0, "vocals": 1.0, "bass": 0.3, "other": 0.3, "piano": 0.3, "guitar": 0.3}
 
 
 class Unoccluded(Occlusion):
@@ -245,6 +247,58 @@ def test_going_to_rest_the_vocals_finish_a_line_ending_soon_and_fade_through_a_l
     faded = gains(12.0, [(0.2, c.FOCUS), (4.2, c.REST)], gaps=gaps)["vocals"]
     assert 0.5 < faded[frame(5.0 + VOCAL_FADE_S)] < 1.0  # fading through the breath
     assert faded[frame(4.5 + SLOW_FADE_S)] == 0.0
+
+
+TO_REST_AT_5_5 = [(0.2, c.FOCUS), (4.2, c.REST)]  # rest at the beat at 5.5 s of the song
+FADED_BY = 5.5 + SLOW_FADE_S - START_S  # with no pause near, the vocals are out by here
+
+
+def silent_rest(begin, end):
+    """Where the bed of the song (the bass and the other) is not heard."""
+    return {"bass": [[begin, end]], "other": [[begin, end]]}
+
+
+@pytest.mark.parametrize(("begin", "carried"), [(6.5, True), (7.4, True), (7.5, False)])
+def test_going_to_rest_the_vocals_sing_through_a_break_the_rest_falls_silent_in_before_they_are_out(
+    begin, carried
+):
+    """Rest at the beat at 5.5 s, no pause within OUT_WAIT_S: they would be out by 7.5 s. Where
+    the rest falls silent for a second before then, as Winner's at 0:54.9 while its vocals sing
+    on alone, they sing through it and fade from its end: music gone silent just after the switch
+    was heard as cut off (2026-12-05). A break they would be out by changes nothing."""
+    sung = vocals(11.0, TO_REST_AT_5_5, unheard=silent_rest(begin, begin + 1.0))
+    if carried:
+        after = begin + 1.0 - START_S
+        assert np.all(sung[frame(4.5) : frame(after)] == 1.0)
+        assert 0.0 < sung[frame(after + SLOW_FADE_S / 2)] < 1.0
+        assert sung[frame(after + SLOW_FADE_S)] == 0.0
+    else:
+        assert np.array_equal(sung, vocals(11.0, TO_REST_AT_5_5))
+
+
+def test_going_to_rest_the_vocals_sing_through_a_break_on_to_their_pause_after_it():
+    """The break from 6.5 s to 7.5 s, their phrase ending at 9 s: beyond OUT_WAIT_S of the switch,
+    within it of the break's end; they sing on to that pause and go out in it."""
+    assert 9.0 - 5.5 > OUT_WAIT_S >= 9.0 - 7.5
+    pauses = [*PAUSES, [9.0, 9.5]]
+    sung = vocals(9.5, TO_REST_AT_5_5, unheard=silent_rest(6.5, 7.5), pauses=pauses)
+    assert np.all(sung[frame(4.5) : frame(9.0 - START_S)] == 1.0)
+    assert sung[frame(9.0 - START_S + VOCAL_FADE_S)] == 0.0
+
+
+def test_going_to_rest_the_vocals_pausing_before_a_break_are_out_before_it():
+    """Their phrase ends at 6 s, the rest falls silent from 6.5 s: they go out in their pause."""
+    pauses = [*PAUSES, [6.0, 6.3]]
+    sung = vocals(11.0, TO_REST_AT_5_5, unheard=silent_rest(6.5, 7.5), pauses=pauses)
+    assert np.array_equal(sung, vocals(11.0, TO_REST_AT_5_5, pauses=pauses))
+    assert sung[frame(6.0 - START_S + VOCAL_FADE_S)] == 0.0
+
+
+def test_the_vocals_sing_through_no_silence_of_the_rest_longer_than_they_carry():
+    """A silence of the rest longer than CARRY_S (from 6 s, a bar of the song half silent on
+    either side, so that the rest can still rest on it) is no break: they fade from the beat."""
+    longer = vocals(11.0, TO_REST_AT_5_5, unheard=silent_rest(6.0, 6.1 + CARRY_S))
+    assert longer[frame(FADED_BY)] == 0.0
 
 
 def test_with_no_line_within_their_wait_the_vocals_come_in_at_the_next_gap_between_words():
@@ -577,9 +631,10 @@ def test_the_music_begins_on_a_riff_its_rest_can_rest_on_and_goes_back_to_it_at_
 
 def test_at_rest_a_song_plays_its_bed_alone_whichever_stems_carry_it_and_without_vocals_too():
     """The piano, the bass and the guitar are heard all along: they are its bed, the drums
-    never; quiet under the drums, they play at rest as in focus."""
+    never; 6.4 dB under the drums, they play at rest as in focus."""
     names = ("piano", "drums", "bass", "guitar")
-    heard = gains(3.0, [(1.2, c.FOCUS)], names=names, pauses=[])
+    loud = {**POWER, "drums": 3.0}
+    heard = gains(3.0, [(1.2, c.FOCUS)], names=names, pauses=[], power=loud)
     assert at(heard, 0.5) == {"piano": 1.0, "drums": 0.0, "bass": 1.0, "guitar": 1.0}
     assert at(heard, 2.5) == dict.fromkeys(names, 1.0)
 

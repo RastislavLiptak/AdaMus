@@ -14,6 +14,7 @@ from adamus import song_analysis
 from adamus.errors import AdamusError
 from adamus.song_analysis import (
     ANALYSIS_RATE,
+    FAR_UNDER_DB,
     FEATURE_DECIMALS,
     LEVEL_S,
     MELS,
@@ -32,6 +33,7 @@ from adamus.song_analysis import (
     present_in,
     register_of,
     rest_of,
+    rest_silences,
     sync,
     unheard,
 )
@@ -233,9 +235,30 @@ def test_the_bed_plays_at_rest_at_most_four_db_under_the_whole_song():
     gains = rest_of(loud)  # 3 of 4: 1.2 dB under, so 2.8 dB quieter
     assert gains == pytest.approx(dict.fromkeys(["bass", "piano"], np.sqrt(4 / 3 * 10**-0.4)))
     assert REST_UNDER_DB == 4.0
-    drowned = powers(beats, {}, {"drums": 9.0, "bass": 0.5, "piano": 0.5})
+    drowned = powers(beats, {}, {"drums": 4.0, "bass": 0.5, "piano": 0.5})
     quiet = told(beats, unheard, register, drowned)
-    assert rest_of(quiet) == {"bass": 1.0, "piano": 1.0}  # 10 dB under: as in focus
+    assert rest_of(quiet) == {"bass": 1.0, "piano": 1.0}  # 7 dB under: as in focus
+
+
+def test_a_bed_far_under_its_song_is_joined_at_rest_by_the_drums_as_quiet_as_brings_it_near():
+    """The bass and the piano 10 dB under the song the drums carry: the drums join them at rest,
+    as quiet as brings the bed to FAR_UNDER_DB under, as Winner's rest was heard better so
+    (2026-12-05); never louder than in focus, where they are too faint to bring it there; and
+    nothing joins where the song has no drums."""
+    beats = [float(t) for t in range(22)]
+    register = {"drums": 3000.0, "vocals": 2000.0, "bass": 100.0, "piano": 800.0}
+    unheard = {name: [] for name in register}
+
+    def rest(**levels):
+        heard = {name: unheard[name] for name in levels}
+        return rest_of(told(beats, heard, register, powers(beats, {}, levels)))
+
+    gains = rest(drums=9.0, bass=0.5, piano=0.5)
+    assert FAR_UNDER_DB == 8.0
+    assert (gains["bass"], gains["piano"]) == (1.0, 1.0)
+    assert 10 * np.log10(10.0 / (1.0 + 9.0 * gains["drums"] ** 2)) == pytest.approx(FAR_UNDER_DB)
+    assert rest(drums=0.01, vocals=20.0, bass=0.5, piano=0.5)["drums"] == 1.0
+    assert rest(vocals=9.0, bass=0.5, piano=0.5) == {"bass": 1.0, "piano": 1.0}
 
 
 def test_how_loud_a_stem_is_counts_each_beat_for_as_long_as_it_lasts():
@@ -405,6 +428,20 @@ def test_the_bed_alone_plays_at_rest_however_it_comes_and_goes():
     unheard = {"drums": [], "vocals": [], "bass": bare, "piano": bare, "guitar": [[1.0, 10.0]]}
     song = told(beats, unheard, low, powers(beats, unheard, dict.fromkeys(low, 1.0)))
     assert list(rest_of(song)) == ["bass", "piano"]
+
+
+def test_the_rest_falls_silent_only_where_no_stem_of_its_bed_is_heard():
+    """The bass and the piano, the bed, each silent now and then; the guitar, heard in half of
+    the song, not of it: the rest is silent where both of them are, whatever the guitar does,
+    and nowhere beyond the song."""
+    beats = [float(t) for t in range(22)]
+    low = {"drums": 3000.0, "bass": 100.0, "piano": 800.0, "guitar": 1500.0}
+    unheard = {"drums": [], "bass": [[0.0, 1.5], [5.0, 8.0], [12.0, 13.0], [20.0, 25.0]],
+               "piano": [[0.0, 2.0], [6.0, 7.0], [7.5, 9.0], [15.0, 16.0], [19.0, 25.0]],
+               "guitar": [[1.0, 11.0]]}  # fmt: skip
+    song = told(beats, unheard, low, powers(beats, unheard, dict.fromkeys(low, 1.0)))
+    assert list(rest_of(song)) == ["bass", "piano"]
+    assert rest_silences(song) == [[0.0, 1.5], [6.0, 7.0], [7.5, 8.0], [20.0, 21.0]]
 
 
 def test_a_song_of_beats_and_vocals_alone_has_a_bed_too():

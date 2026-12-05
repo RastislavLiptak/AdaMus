@@ -1,7 +1,9 @@
 """The riffs of a song as its rest plays them: its bars, the runs of bars in which the rest
 sounds as one riff, how often each riff comes round, where the music begins, and how far apart,
 how loud and how harmonious any two bars are, which tells where the music can go back without the
-seam being heard.
+seam being heard. The rest here is the bed (song_analysis.bed_in): drums joining a quiet bed at
+rest follow its riff, and Winner's rest held so was heard as well as held on a riff of both
+(2026-12-05).
 
 The bars are a regular grid of BAR_BEATS beats, its phase following the downbeats Beat This!
 finds but moving only where more than GRID_CHANGE of them agree, so that a downbeat found a beat
@@ -37,7 +39,7 @@ from itertools import pairwise
 import numpy as np
 
 from adamus.errors import AdamusError
-from adamus.song_analysis import UNHEARD_DB, Analysis, decibels, power_of, rest_of
+from adamus.song_analysis import UNHEARD_DB, Analysis, bed_in, decibels, power_of
 
 BAR_BEATS = 4
 GRID_CHANGE = 3.0  # downbeats found elsewhere it takes to move the phase of the grid
@@ -94,11 +96,11 @@ def bars_heard(edges: np.ndarray, unheard: list[list[list[float]]]) -> np.ndarra
 
 
 class Riffs:
-    """The bars and riffs of the song ``analysis`` tells, as its rest (song_analysis.rest_of)
+    """The bars and riffs of the song ``analysis`` tells, as its bed (song_analysis.bed_in)
     plays it."""
 
     def __init__(self, analysis: Analysis) -> None:
-        rest = list(rest_of(analysis))
+        rest = bed_in(analysis)
         count = len(analysis.beats) - 1
         self.beats = np.array(analysis.beats)  # s, each beat from one to the next
         self.place = regular_places(count, analysis.downbeats)  # of each beat in its bar

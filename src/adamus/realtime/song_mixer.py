@@ -14,10 +14,14 @@ a line heard from its middle was heard as a fault, and waiting for a line kept t
 whole focus at times (2026-12-04); still singing as they fade out where focus comes back, they come
 back at once. They go out in a pause between phrases within OUT_WAIT_S, over VOCAL_FADE_S at most,
 or with none so near fade over SLOW_FADE_S from the beat instead; a change still waiting for its
-pause is called off, or planned anew, when what they are to play changes meanwhile. Every jump
-cuts them, as what is sung around it is not alike: they go out at the last gap before it within
-MAX_WAIT_S, or fade out over the SLOW_FADE_S before it where there is none, and come back after it
-as after a switch.
+pause is called off, or planned anew, when what they are to play changes meanwhile. Where the
+rest falls silent before they are out, for CARRY_S at most, a break the song may have its vocals
+sing alone (Winner at 0:54.9), they sing through it and go out after it so: the music gone silent
+just after the switch was heard as cut off, while further into rest the break is the song's own
+(2026-12-05); where they pause first, they are out before it. Every
+jump cuts them, as what is sung around it is not alike: they go out at the last gap before it
+within MAX_WAIT_S, or fade out over the SLOW_FADE_S before it where there is none, and come back
+after it as after a switch.
 
 Where the music jumps, the beat it leaves fades out and the one it goes to fades in over the
 JUMP_FADE_S before it, each as much as the other is not, so that nothing is cut: at a seam of the
@@ -54,7 +58,7 @@ from adamus.session_format import (
     SWITCH,
     VOCALS_CHANGE,
 )
-from adamus.song_analysis import Analysis, rest_of
+from adamus.song_analysis import Analysis, rest_of, rest_silences
 from adamus.song_library import CHANNELS, FULL_SCALE
 from adamus.stems import VOICE, gain_of
 
@@ -68,6 +72,7 @@ LEAD_S = 0.05  # the vocals are in this long before the line or the word they co
 MAX_WAIT_S = 8.0
 OUT_WAIT_S = 3.0
 SLOW_FADE_S = 2.0  # 3 s was heard as singing on, a dB-even 1.5 s as worse (2026-12-01)
+CARRY_S = 2.0  # the longest silence of the rest the vocals going out sing through
 # The longest the music takes to change where it does not wait for a pause; occlusion sets in over
 # it, slower than the instruments leave, but not so slow that rest would be heard as focus.
 OCCLUSION_S = SLOW_FADE_S
@@ -128,6 +133,7 @@ class Mixer:
         self._beats = np.minimum(np.round(np.array(analysis.beats) * rate).astype(int), frames)
         self._pauses = frames_of(analysis.pauses, rate)  # the vocals change in these
         self._gaps = frames_of(analysis.gaps, rate)  # and go out in these before a cut
+        self._breaks = frames_of(breaks_of(analysis), rate)  # and going out sing through these
         self._fade = max(1, round(JUMP_FADE_S * rate))  # frames
         self.rest = rest_of(analysis)  # how loud the stems of its bed play at rest
         self.conductor = Conductor(Riffs(analysis))  # its state is what the instruments follow
@@ -302,20 +308,44 @@ class Mixer:
 
     def _go_out(self) -> None:
         """The vocals out in the next pause within OUT_WAIT_S, else fading from the beat, and out
-        before a jump where it comes first."""
+        before a jump where it comes first; where the rest falls silent in a break they sing
+        before they would be out, after the break so."""
         fading, cut = self._vocals_fading(), self._cut_ahead()
-        reach = self._rendered + OUT_WAIT_S * self._rate
-        pauses = [pause for pause in self._ahead(self._pauses) if pause[0] <= reach]
-        pause = pauses[0] if pauses else None
+        begin = self._rendered
+        pause = self._pause_after(begin)
+        carried = self._carried(pause)
+        if carried is not None:
+            begin = carried
+            pause = self._pause_after(begin)
+        fade = round(SLOW_FADE_S * self._rate)
         if pause is None or (fading and pause[0] > self._rendered):
-            if cut is not None and self._rendered + round(SLOW_FADE_S * self._rate) > cut:
+            if cut is not None and begin + fade > cut:
                 self._out_before(cut, fading)
+            elif begin > self._rendered:
+                self._vocals_due = (begin, fade, 0.0)
             else:
-                self._change_vocals(round(SLOW_FADE_S * self._rate), 0.0)
+                self._change_vocals(fade, 0.0)
         elif cut is not None and pause[0] > cut:
             self._out_before(cut, fading)
         else:
             self._vocals_at(pause, 0.0)
+
+    def _pause_after(self, begin: int) -> tuple[int, int] | None:
+        """The pause of the vocals ahead they are in at frame ``begin`` of the output, or the
+        next within OUT_WAIT_S of it, from there on; None where there is none."""
+        reach = begin + OUT_WAIT_S * self._rate
+        pauses = self._ahead(self._pauses)
+        return next(((max(a, begin), b) for a, b in pauses if b > begin and a <= reach), None)
+
+    def _carried(self, pause: tuple[int, int] | None) -> int | None:
+        """The end of the break the vocals going out sing through: the first ahead, where it
+        begins before they would be out, in ``pause`` or faded from now; None where there is
+        none so near."""
+        out = self._rendered + round(SLOW_FADE_S * self._rate)
+        if pause is not None:
+            out = pause[0] + round(VOCAL_FADE_S * self._rate)
+        breaks = self._ahead(self._breaks)
+        return breaks[0][1] if breaks and breaks[0][0] < out else None
 
     def _come_in(self, gain: float, switched: bool) -> None:
         """The vocals in at ``gain``: at once where the state has ``switched`` while they still
@@ -470,6 +500,12 @@ def toward[Moving: Move](move: Moving, end: float, at: int, frames: int) -> Movi
 def still(gain: float) -> Move:
     """A gain that stays where it is."""
     return Move(0, 1, gain, gain)
+
+
+def breaks_of(analysis: Analysis) -> list[list[float]]:
+    """The breaks of the song ``analysis`` tells: where its rest falls silent for CARRY_S at most,
+    each [start_s, end_s]."""
+    return [[a, b] for a, b in rest_silences(analysis) if b - a <= CARRY_S]
 
 
 def frames_of(stretches: list[list[float]], rate: int) -> np.ndarray:

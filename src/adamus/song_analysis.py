@@ -36,7 +36,11 @@ less than a power would: the bed, the stems that carry the rest (stems.bed_of), 
 louder than REST_UNDER_DB under the whole song, the stems added up, so that what joins it in
 focus stands out of it; 4 dB is the median of how much louder the whole song is than its steady
 stems in 25 songs of MoisesDB (1.5 to 7.9 dB, 2026-12-01), and twice and more a step the ear
-notices.
+notices. A bed more than FAR_UNDER_DB under its song, beyond any of those, is joined at rest by
+the drums, as quiet as brings it to FAR_UNDER_DB: Winner's piano and other instruments, 11 dB
+under the song its drums and vocals carry, were heard at rest as empty, and with its drums 7.3 dB
+quieter joining them as better at both places tried (2026-12-05). They follow the bed's riff
+(riffs): its loops, its drums with them, were heard better than those found in both.
 """
 
 from collections.abc import Callable
@@ -50,7 +54,7 @@ from scipy.ndimage import maximum_filter1d, uniform_filter1d
 from scipy.signal import lfilter
 
 from adamus.errors import AdamusError
-from adamus.stems import VOICE, bed_of
+from adamus.stems import BEAT, VOICE, bed_of
 
 if TYPE_CHECKING:
     from beat_this.inference import Audio2Beats
@@ -90,6 +94,8 @@ K_SHELF = (1500.0, 1 / np.sqrt(2), 10 ** (4.0 / 40))
 K_HIGH_PASS = (38.0, 0.5)  # Hz, Q: what is too low to be heard as loud
 REST_UNDER_DB = 4.0
 REST_UNDER = 10 ** (-REST_UNDER_DB / DECIBELS)  # as a share of the power of the whole song
+FAR_UNDER_DB = 8.0
+FAR_UNDER = 10 ** (-FAR_UNDER_DB / DECIBELS)
 
 
 @dataclass(frozen=True)
@@ -294,14 +300,32 @@ def heard_shares(beats: list[float], unheard: dict[str, list[list[float]]]) -> d
 
 
 def rest_of(analysis: Analysis) -> dict[str, float]:
-    """How loud each stem of the bed (stems.bed_of) plays at rest, the others silent there: all
-    as one at most REST_UNDER_DB under the whole song, as loud as in focus where they are under
-    it anyway."""
-    bed = bed_of(heard_shares(analysis.beats, analysis.unheard), analysis.register)
-    whole = sum(mean_power(analysis, name) for name in analysis.power)
-    rest = sum(mean_power(analysis, name) for name in bed)
+    """How loud each stem plays at rest, the others silent there: the bed (bed_in) all as one at
+    most REST_UNDER_DB under the whole song, as loud as in focus where it is under it anyway;
+    where it is more than FAR_UNDER_DB under, joined by the drums as quiet as brings it there, at
+    most as in focus."""
+    bed = bed_in(analysis)
+    loud = {name: mean_power(analysis, name) for name in analysis.power}
+    whole, rest = sum(loud.values()), sum(loud[name] for name in bed)
     gain = 1.0 if rest <= whole * REST_UNDER else float(np.sqrt(whole * REST_UNDER / rest))
-    return dict.fromkeys(bed, gain)
+    gains = dict.fromkeys(bed, gain)
+    if rest < whole * FAR_UNDER and BEAT not in bed and loud.get(BEAT, 0.0) > 0:
+        gains[BEAT] = min(1.0, float(np.sqrt((whole * FAR_UNDER - rest) / loud[BEAT])))
+    return gains
+
+
+def bed_in(analysis: Analysis) -> list[str]:
+    """The stems of the bed of the song ``analysis`` tells (stems.bed_of)."""
+    return bed_of(heard_shares(analysis.beats, analysis.unheard), analysis.register)
+
+
+def rest_silences(analysis: Analysis) -> list[list[float]]:
+    """Where the rest falls silent, no stem it plays heard, each [start_s, end_s] in order."""
+    silent = [[analysis.beats[0], analysis.beats[-1]]]
+    for name in rest_of(analysis):
+        silent = [[max(a, c), min(b, d)] for a, b in silent for c, d in analysis.unheard[name]
+                  if max(a, c) < min(b, d)]  # fmt: skip
+    return silent
 
 
 def mean_power(analysis: Analysis, name: str) -> float:

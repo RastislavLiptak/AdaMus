@@ -7,6 +7,7 @@ alike and of the same chord, bars of two letters as unlike as any two."""
 from dataclasses import replace
 from string import ascii_uppercase
 
+import numpy as np
 import pytest
 
 from adamus.errors import AdamusError
@@ -26,6 +27,7 @@ from adamus.riffs import (
     regular_places,
 )
 from adamus.song_analysis import rest_of
+from adamus.stems import BEAT
 from tests.support.bar_songs import BED, LOUD_DB, SECOND, TWO_RIFFS, told, with_second
 
 BEATS = 32
@@ -163,6 +165,23 @@ def test_a_stem_masked_db_under_the_loudest_of_its_bar_is_as_quiet_as_any_there(
     song = with_second(told(TWO_RIFFS), [over_db] * 6 + [over_db - drop] * 14)
     assert set(rest_of(song)) == {BED, SECOND}
     assert ((3, 10) in Riffs(song).runs) == one_riff
+
+
+def test_drums_joining_a_bed_far_under_its_song_follow_the_riffs_of_the_bed():
+    """The bass of TWO_RIFFS under drums 12 dB louder, which carry the song: the drums join the
+    bed at rest (song_analysis.rest_of) but its riffs are the bed's, as loud as it alone, where
+    Winner's rest was heard as well so (2026-12-05)."""
+    alone = told(TWO_RIFFS)
+    drums = (np.array(alone.power[BED]) * 10 ** (12 / 10)).tolist()
+    song = replace(
+        alone,
+        unheard={**alone.unheard, BEAT: []},
+        register={**alone.register, BEAT: 3000.0},
+        power={**alone.power, BEAT: drums},
+    )
+    assert list(rest_of(song)) == [BED, BEAT]
+    found, bed = Riffs(song), Riffs(alone)
+    assert (found.runs, found.run_loud, found.start) == (bed.runs, bed.run_loud, bed.start)
 
 
 def test_bands_range_db_under_the_loudest_of_a_stem_are_as_quiet_as_any():

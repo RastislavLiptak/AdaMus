@@ -1,18 +1,18 @@
 """The stems of a song, by the names the separation gives them, and what each is to the music:
 which carry its rest, which sings, and in what order they are shown.
 
-At rest the bed of the song plays alone, the same all along, so that rest is one sound that
-stays and any other is focus (bed_of): every stem heard nearly all along (BED_HEARD), the calm
-part of the music, however many or few, but the drums and the vocals, which beat or sing; what
-comes and goes draws the ear, as a high and bright sound does, while a steady one stays behind
-(auditory salience). With fewer than BED_LEAST of them those heard the most join them, so that a
-melody plays over the foundation: the bass alone was too empty to be music, all but the drums
-and the vocals too full to be rest (2026-12-01). Whatever stems a song has, it has a bed: the
-drums and the vocals only in a song of nothing else; how loud it plays at rest is
-song_analysis.rest_of. In focus every stem plays (gain_of). The vocals (VOICE) change where they
-pause (realtime.song_mixer). The stems are shown the drums first, then the instruments, the
-vocals, any stem not named here (as a song a session keeps may have), and the other instruments
-last.
+At rest the bed of the song plays, the same all along, so that rest is one sound that stays and
+any other is focus (bed_of): every stem heard nearly all along (BED_HEARD), the calm part of the
+music, however many or few, but the drums and the vocals, which beat or sing; what comes and goes
+draws the ear, as a high and bright sound does, while a steady one stays behind (auditory
+salience). With fewer than BED_LEAST of them those heard the most join them, so that a melody
+plays over the foundation: the bass alone was too empty to be music, all but the drums and the
+vocals too full to be rest (2026-12-01). Whatever stems a song has, it has a bed: the drums and
+the vocals only in a song of nothing else. How loud it plays at rest, and where it is far under
+its song the drums (BEAT) quiet with it, is song_analysis.rest_of. In focus every stem plays
+(gain_of). The vocals (VOICE) change where they pause (realtime.song_mixer). The stems are shown
+the drums first, then the instruments, the vocals, any stem not named here (as a song a session
+keeps may have), and the other instruments last.
 
 Measured on the 25 songs of MoisesDB as the separation gives them (2026-12-02), the median of
 each stem: the bass is heard in 88 % of a song with its spectrum centred at 134 Hz, the piano in
@@ -24,7 +24,8 @@ in 24 of the 25 songs.
 from adamus import constants as c
 
 VOICE = "vocals"
-NEVER_BED = ("drums", VOICE)  # they beat or sing: neither is a calm sound that stays
+BEAT = "drums"
+NEVER_BED = (BEAT, VOICE)  # they beat or sing: neither is a calm sound that stays
 BED_HEARD = 0.8  # share of a song a stem is heard in to be steady
 BED_LEAST = 2  # a foundation and a melody over it
 SHOWN_FIRST = ("drums", "bass", "guitar", "piano", VOICE)
