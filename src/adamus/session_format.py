@@ -72,7 +72,9 @@ class EventFields(TypedDict, total=False):
     marker: int  # BLOCK_START
     dropouts: int  # MUSIC_END: blocks the output played before they were ready
     rest: dict[str, float]  # MUSIC_START: how loud the stems its song plays at rest play there
-    makeup: float  # MUSIC_START: how much its bed is raised, occluded at rest (realtime.occlusion)
+    makeup: float  # MUSIC_START: how much its bed is raised at rest (realtime.rest_effects)
+    bass: float  # MUSIC_START: how much the bass of its bed is raised at rest
+    effects: list[str]  # MUSIC_START: the effects it goes through at rest, in their order
     where: str  # ERROR
     message: str  # ERROR
 
@@ -91,13 +93,16 @@ START, SWITCH, VOCALS_CHANGE, JUMP = "start", "switch", "vocals", "jump"
 MUSIC_STARTS = REST  # the state the music follows until it is told another
 MUSIC_LOG = "music %s %s at %s of the song"  # what it did, the state it followed, where in it
 SECONDS_PER_MINUTE = 60
-# The levels of each stem as it played, before the music was occluded, in stems.f32: METER_HZ rows
+# The levels of each stem as it played, before the effects at rest, in stems.f32: METER_HZ rows
 # a second from the start of the music, each of these for every stem of the song in its order, as
 # float32.
 METER_HZ = 100
 METER = ("low", "high", "gain")  # its lowest and highest sample, and its gain at the end
-# How occluded the music was (realtime.occlusion) in occlusion.f32: a float32 for each row of
-# stems.f32, at its end, from 0 (unoccluded) to 1 (fully occluded).
+# How far the music was through its effects at rest (realtime.rest_effects) in rest_effects.f32:
+# a float32 for each row of stems.f32, at its end, from 0 (none) to 1 (fully). They are named by
+# MUSIC_START; a session whose MUSIC_START names none went through its occlusion alone, measured
+# in occlusion.f32.
+PRESENCE, OCCLUSION = "presence", "occlusion"  # the effects at rest, as MUSIC_START names them
 
 
 class SessionFacts(TypedDict):

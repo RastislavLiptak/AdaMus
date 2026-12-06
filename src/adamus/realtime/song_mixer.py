@@ -1,6 +1,6 @@
 """How a song plays, stem by stem: the conductor (conductor.Conductor) takes it on from beat to
 beat without end, and the state the music follows changes which of its stems are heard, as MBUX
-Sound Drive mixed its songs, and whether the music is occluded (realtime.occlusion).
+Sound Drive mixed its songs, and whether the music steps back at rest (realtime.rest_effects).
 
 In focus every stem plays as the song was mixed; at rest only its bed (song_analysis.rest_of),
 held on its riff by the conductor, so that the rest of the music is always there and the same. A
@@ -29,12 +29,13 @@ conductor what is joined sounds alike, and the two add up to as loud as either; 
 and after the song's last beat it is only so crossfaded. The way ahead is planned at least AHEAD_S
 on, so that the pauses of the vocals are known along it.
 
-The music is occluded at rest and unoccluded in focus. The occlusion lifts over the beat the
-instruments come in at, the direct path rising on their equal-power curve, so that the music is
-clear as soon as they are heard; it sets in over OCCLUSION_S from the beat they leave at, slower,
-the occlusion rising on that curve (Share), so that the high frequencies fall from the beat on,
-evenly in decibels, and vocals still singing on to their pause sink into the music with them. It
-turns from wherever it is, as the gains do.
+At rest the music goes through its effects at rest (realtime.rest_effects: its presence cut and its
+occlusion), in focus through none. They lift over the beat the instruments come in at, the direct
+path rising on their equal-power curve, so that the music is clear as soon as they are heard; they
+set in over SET_IN_S from the beat they leave at, slower, the share through them rising on that
+curve (Share), so that the high frequencies fall from the beat on, evenly in decibels, and vocals
+still singing on to their pause sink into the music with them. They turn from wherever they are, as
+the gains do. How far they are in is recorded.
 
 It is driven by the output: each call renders the next frames, of any number, the same audio
 whatever they are cut into, and measures each stem as it played it (session_format.METER). The
@@ -47,7 +48,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from adamus.realtime.conductor import Conductor
-from adamus.realtime.occlusion import Occlusion, direct_in
+from adamus.realtime.rest_effects import RestEffects, direct_in
 from adamus.riffs import Riffs
 from adamus.session_format import (
     JUMP,
@@ -73,9 +74,9 @@ MAX_WAIT_S = 8.0
 OUT_WAIT_S = 3.0
 SLOW_FADE_S = 2.0  # 3 s was heard as singing on, a dB-even 1.5 s as worse (2026-12-01)
 CARRY_S = 2.0  # the longest silence of the rest the vocals going out sing through
-# The longest the music takes to change where it does not wait for a pause; occlusion sets in over
-# it, slower than the instruments leave, but not so slow that rest would be heard as focus.
-OCCLUSION_S = SLOW_FADE_S
+# The longest the music takes to change where it does not wait for a pause; the effects at rest set
+# in over it, slower than the instruments leave, but not so slow that rest would be heard as focus.
+SET_IN_S = SLOW_FADE_S
 LOW, HIGH, GAIN = (METER.index(column) for column in ("low", "high", "gain"))
 JUMP_FADE_S = 0.02  # long enough not to click, short enough to end before the beat sounds
 AHEAD_S = MAX_WAIT_S + SLOW_FADE_S
@@ -107,27 +108,27 @@ class Move:
 
 
 class Share(Move):
-    """The share of the music heard on the direct path (realtime.occlusion) going from
-    ``start`` to ``end``: what comes in rising on the equal-power curve, the direct path as the
-    occlusion lifts and the occlusion, the rest of the share, as it sets in."""
+    """The share of the music heard on the direct path (realtime.rest_effects) going from ``start``
+    to ``end``: what comes in rising on the equal-power curve, the direct path as the effects at
+    rest lift and the share through them, the rest of it, as they set in."""
 
     def at(self, frames: np.ndarray | int) -> np.ndarray:
         if self.end >= self.start:
             return super().at(frames)
-        occlusion = Move(self.begin, self.length, 1 - self.start, 1 - self.end)
-        return 1 - occlusion.at(frames)
+        through = Move(self.begin, self.length, 1 - self.start, 1 - self.end)
+        return 1 - through.at(frames)
 
 
 class Mixer:
-    """Renders a song in stems at ``rate`` [frames x 2], mixed as described above and occluded
-    by ``occlusion``. The stems are 16-bit, all as long, in the song's order
+    """Renders a song in stems at ``rate`` [frames x 2], mixed as described above and stepping
+    back at rest by ``rest_effects``. The stems are 16-bit, all as long, in the song's order
     (song_library.stems_in)."""
 
     def __init__(
-        self, stems: dict[str, np.ndarray], rate: int, analysis: Analysis, occlusion: Occlusion
+        self, stems: dict[str, np.ndarray], rate: int, analysis: Analysis, rest_effects: RestEffects
     ) -> None:
         self._stems = stems
-        self._occlusion = occlusion
+        self._rest_effects = rest_effects
         self._rate = rate
         frames = len(next(iter(stems.values())))
         self._beats = np.minimum(np.round(np.array(analysis.beats) * rate).astype(int), frames)
@@ -169,8 +170,8 @@ class Mixer:
         return np.clip(out, -1.0, 1.0, out=out)  # the stems added up as their song was mixed
 
     def measured(self) -> tuple[np.ndarray, np.ndarray]:
-        """The rows of the stems' meter (session_format.METER), and how occluded the music was
-        at the end of each (session_format), since the last call."""
+        """The rows of the stems' meter (session_format.METER), and how far the music was through
+        its effects at rest at the end of each (session_format), since the last call."""
         return self._meter.taken()
 
     # --- the way through the song ---------------------------------------------------------
@@ -234,7 +235,7 @@ class Mixer:
                 sound = sound * leaving + from_frame(stem, into, count) * gain * coming
             part += sound
             played.append(sound.mean(axis=1))
-        part[:] = self._occlusion.apply(part, self._direct.at(frames))
+        part[:] = self._rest_effects.apply(part, self._direct.at(frames))
         moves = [self._moves[name] for name in self._stems]
         self._meter.measure(played, frames, moves, self._direct)
 
@@ -281,7 +282,7 @@ class Mixer:
                 self._move(name, gain, length)
         direct = direct_in(wanted)
         if direct != self._direct.end:
-            frames = length if direct > self._direct.end else round(OCCLUSION_S * self._rate)
+            frames = length if direct > self._direct.end else round(SET_IN_S * self._rate)
             self._direct = toward(self._direct, direct, self._rendered, frames)
         if VOICE in self._stems:
             self._plan_vocals(gain_of(VOICE, wanted, self.rest), switched)
@@ -436,23 +437,23 @@ class Mixer:
 class StemMeter:
     """How each of ``stems`` stems played, slice by slice of the output at ``rate``: METER_HZ
     rows a second, whatever the rate, each its lowest and highest sample and its gain at the end
-    of the slice (session_format.METER), and how occluded the music was then, the same whatever
-    blocks it is measured in."""
+    of the slice (session_format.METER), and how far the music was through its effects at rest
+    then, the same whatever blocks it is measured in."""
 
     def __init__(self, stems: int, rate: int) -> None:
         self._rate = rate
         self._rows = 0  # measured whole
         self._row = np.zeros((stems, len(METER)), dtype=np.float32)
         self._measured: list[np.ndarray] = []
-        self._occlusion: list[float] = []
+        self._at_rest: list[float] = []
 
     def taken(self) -> tuple[np.ndarray, np.ndarray]:
-        """The rows measured whole since the last call [rows x stems * METER], and how occluded
-        the music was at the end of each [rows]."""
+        """The rows measured whole since the last call [rows x stems * METER], and how far the
+        music was through its effects at rest at the end of each [rows]."""
         rows = np.array(self._measured, dtype=np.float32).reshape(-1, self._row.size)
-        occlusion = np.array(self._occlusion, dtype=np.float32)
-        self._measured, self._occlusion = [], []
-        return rows, occlusion
+        at_rest = np.array(self._at_rest, dtype=np.float32)
+        self._measured, self._at_rest = [], []
+        return rows, at_rest
 
     def measure(
         self, played: list[np.ndarray], frames: np.ndarray, gains: list[Move], direct: Move
@@ -476,7 +477,7 @@ class StemMeter:
                 for row, gain in zip(self._row, gains, strict=True):
                     row[GAIN] = float(gain.at(end - 1))
                 self._measured.append(self._row.ravel().copy())
-                self._occlusion.append(1.0 - float(direct.at(end - 1)))
+                self._at_rest.append(1.0 - float(direct.at(end - 1)))
                 self._rows += 1
 
     def _row_begins(self, row: int) -> int:

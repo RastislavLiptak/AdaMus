@@ -1,6 +1,7 @@
 """server.timeline: the tracks of the timeline of a session, as they lie in time."""
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -48,23 +49,24 @@ def console(tracks, title):
 
 
 def test_the_tracks_in_their_order_in_their_groups(tracks, played):
-    """The music on top, how it was steered faded behind it; under it each of its stems, in a
-    group of their own, and how occluded it was, in its own; then how focus was
-    found, under the blocks it was asked for in; then every electrode the source recorded, in
+    """The music on top, how it was steered faded behind it; under it each of its stems, in a group
+    of their own, and how far it was through each of its effects at rest, in theirs; then how focus
+    was found, under the blocks it was asked for in; then every electrode the source recorded, in
     the order of its rows."""
     electrodes = list(load_session_folder(played.directory).meta["electrode_rows"])
     groups = [(group.title, [t.id for t in group.tracks]) for group in tracks.timeline.groups]
     assert groups == [
         ("Music", ["music"]), ("Stems", ["stem-drums", "stem-bass", "stem-vocals", "stem-other"]),
-        ("Occlusion", ["occlusion"]), ("Focus", ["detection"]),
+        ("Effects", ["presence", "occlusion"]), ("Focus", ["detection"]),
         ("EEG", [f"signal-{name}" for name in electrodes]),
     ]  # fmt: skip
     tints = [group.colour for group in tracks.timeline.groups]
     assert tints == ["pink", "pink", "pink", "purple", "teal"]  # the music, ..., the detection
-    shown = ("music", "occlusion", "detection")
+    shown = ("music", "presence", "occlusion", "detection")
     titles = [(t.title, t.caption) for t in every_track(tracks) if t.id in shown]
     assert titles == [
         ("Music", "faded: the state it followed"),
+        ("Presence Cut", "0 none, 1 fully cut"),
         ("Occlusion", "0 unoccluded, 1 fully occluded"),
         ("Detection", "chance of focus under the protocol"),
     ]  # fmt: skip
@@ -134,37 +136,59 @@ def test_a_stem_switched_off_for_a_moment_has_no_clip_then(copied):
     assert clips == [(0.0, 3.0), (3.5, len(meter) / METER_HZ)]
 
 
-def test_how_occluded_the_music_was_is_held_from_one_change_to_the_next(copied):
-    occlusion = np.concatenate([np.ones(150), np.linspace(1, 0, 4), np.zeros(46), np.ones(20)])
-    occlusion.astype(np.float32).tofile(copied / c.FILE_OCCLUSION)
+def test_how_far_the_music_was_through_its_effects_is_held_from_one_change_to_the_next(copied):
+    """Each effect at rest its own track, the presence cut first, as the music goes through them."""
+    measured = np.concatenate([np.ones(150), np.linspace(1, 0, 4), np.zeros(46), np.ones(20)])
+    measured.astype(np.float32).tofile(copied / c.FILE_REST_EFFECTS)
     tracks = session_tracks(copied)
-    track = by_id(tracks)["occlusion"]
     start = by_id(tracks)["music"].start_s
-    steps = [(round(s.start_s - start, 2), round(s.end_s - start, 2), round(s.value, 3))
-             for s in track.steps]  # fmt: skip
-    assert steps == [(0.0, 1.51, 1.0), (1.51, 1.52, 0.667), (1.52, 1.53, 0.333),
-                     (1.53, 2.0, 0.0), (2.0, 2.2, 1.0)]  # fmt: skip
-    assert track.stepped and (track.reference, track.above) == (0.0, "pink")  # its area
+    assert effects_drawn(copied) == ["presence", "occlusion"]
+    for effect in ("presence", "occlusion"):
+        track = by_id(tracks)[effect]
+        steps = [(round(s.start_s - start, 2), round(s.end_s - start, 2), round(s.value, 3))
+                 for s in track.steps]  # fmt: skip
+        assert steps == [(0.0, 1.51, 1.0), (1.51, 1.52, 0.667), (1.52, 1.53, 0.333),
+                         (1.53, 2.0, 0.0), (2.0, 2.2, 1.0)]  # fmt: skip
+        assert track.stepped and (track.reference, track.above) == (0.0, "pink")  # its area
 
 
-def test_an_empty_measure_of_occlusion_has_no_group_and_one_of_a_row_has_one_step(copied):
-    np.zeros(0, dtype=np.float32).tofile(copied / c.FILE_OCCLUSION)
-    assert "Occlusion" not in [group.title for group in session_tracks(copied).timeline.groups]
-    np.ones(1, dtype=np.float32).tofile(copied / c.FILE_OCCLUSION)
+def effects_drawn(folder: Path) -> list[str] | None:
+    """The tracks of the group of the effects at rest; None without it."""
+    groups = {group.title: group for group in session_tracks(folder).timeline.groups}
+    return [track.id for track in groups["Effects"].tracks] if "Effects" in groups else None
+
+
+def test_an_empty_measure_of_the_effects_has_no_group_and_one_of_a_row_has_one_step(copied):
+    np.zeros(0, dtype=np.float32).tofile(copied / c.FILE_REST_EFFECTS)
+    assert effects_drawn(copied) is None
+    np.ones(1, dtype=np.float32).tofile(copied / c.FILE_REST_EFFECTS)
     assert [step.value for step in by_id(session_tracks(copied))["occlusion"].steps] == [1.0]
 
 
-def test_a_session_without_its_measure_of_occlusion_has_no_occlusion_group(copied):
+def test_a_session_without_its_measure_of_the_effects_has_no_group(copied):
+    (copied / c.FILE_REST_EFFECTS).unlink()
+    assert effects_drawn(copied) is None
+
+
+def test_a_session_from_before_the_effects_were_named_went_through_its_occlusion_alone(copied):
+    """Its start names no effects, and it measured how occluded the music was in occlusion.f32."""
+    events = (copied / c.FILE_EVENTS).read_text().splitlines(keepends=True)
+    started = [json.loads(line) for line in events]
+    for event in started:
+        event.pop("effects", None)
+    (copied / c.FILE_EVENTS).write_text("".join(json.dumps(event) + "\n" for event in started))
+    (copied / c.FILE_REST_EFFECTS).rename(copied / c.FILE_OCCLUSION)
+    assert effects_drawn(copied) == ["occlusion"]
     (copied / c.FILE_OCCLUSION).unlink()
-    assert "Occlusion" not in [group.title for group in session_tracks(copied).timeline.groups]
+    assert effects_drawn(copied) is None
 
 
-def test_the_occlusion_of_music_that_never_began_is_not_read(copied):
+def test_the_effects_of_music_that_never_began_are_not_read(copied):
     """A start that failed played nothing, whatever file it opened."""
     lines = (copied / c.FILE_EVENTS).read_text().splitlines(keepends=True)
     (copied / c.FILE_EVENTS).write_text("".join(x for x in lines if "MUSIC_START" not in x))
-    assert (copied / c.FILE_OCCLUSION).is_file()
-    assert load_session_folder(copied).occlusion() is None
+    assert (copied / c.FILE_REST_EFFECTS).is_file()
+    assert load_session_folder(copied).rest_effects() is None
 
 
 def test_a_session_without_the_meter_of_its_stems_has_no_stems_group(copied):
@@ -547,7 +571,10 @@ def test_every_event_lies_at_the_samples_received_when_it_happened_as_a_console_
         assert line.time_s == event["n"] / FS
         assert line.text.startswith(event["type"])
     texts = [line.text for line in lines]
-    assert "MUSIC_START rest=bass:0.89,other:0.89 makeup=1.25" in texts
+    assert (
+        "MUSIC_START rest=bass:0.89,other:0.89 makeup=1.25 bass=1.1 effects=presence,occlusion"
+        in texts
+    )
     assert "MUSIC_END dropouts=0" in texts
     block = next(line.text for line in lines if line.text.startswith("BLOCK_START"))
     assert block == "BLOCK_START index=0 label=REST marker=1"  # what it holds, field by field

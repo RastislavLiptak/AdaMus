@@ -10,8 +10,8 @@ overlap, so each adds what it ends with that the step before did not cover: the 
 whole window when it is the first or follows a gap. The music is an envelope with one bucket
 per sample of EEG; it begins when its first frame went to the output, once the stream had. Each
 stem of it is its envelope in clips where it played and was heard, in a group of their own
-under the music, which folds apart from it, and under them how occluded the music was
-(realtime.occlusion), in a group of its own.
+under the music, which folds apart from it, and under them how far the music was through each
+of its effects at rest (realtime.rest_effects), in a group of their own.
 Then come the blocks the person was asked to keep, the chance of focus after every step (and
 which steps had a signal too disturbed to use), and which state the music was told to follow.
 The lines of adamus.log come with the moment each was written, so that playing the session
@@ -49,27 +49,38 @@ from adamus.server.api_models import (
     Track,
     TrackGroup,
 )
-from adamus.session_format import EVENT_ERROR, METER, METER_HZ, MUSIC_STARTS, read_log_line
+from adamus.session_format import (
+    EVENT_ERROR,
+    METER,
+    METER_HZ,
+    MUSIC_STARTS,
+    OCCLUSION,
+    PRESENCE,
+    read_log_line,
+)
 from adamus.song_analysis import decibels, quiet_runs, unheard
 from adamus.stems import shown, title_of
 
 SCALE_PERCENTILE = 99.5  # of the filtered signal that fits into its track; spikes may leave it
 NICE_STEPS = (1.0, 2.0, 5.0)  # a scale is one of these times a power of ten
 DECIMAL = 10.0
-MUSIC, DETECTION, CONTROL, OCCLUSION = "music", "detection", "control", "occlusion"  # track ids
+# track ids; those of the effects at rest are their names
+MUSIC, DETECTION, CONTROL = "music", "detection", "control"
 SIGNAL_PREFIX = "signal-"  # then the name of the electrode
 STEM_PREFIX = "stem-"  # then the name of the stem
-TITLES = {MUSIC: "Music", DETECTION: "Detection", CONTROL: "Music Control", OCCLUSION: "Occlusion"}
-# the groups of the tracks, from the top: what was heard, the stems it was heard in, how occluded
-# it was, the focus that steered it, the EEG the focus was found in
-MUSIC_GROUP, STEMS_GROUP, OCCLUSION_GROUP = "Music", "Stems", "Occlusion"
+TITLES = {MUSIC: "Music", DETECTION: "Detection", CONTROL: "Music Control",
+          PRESENCE: "Presence Cut", OCCLUSION: "Occlusion"}  # fmt: skip
+# the groups of the tracks, from the top: what was heard, the stems it was heard in, the effects
+# it went through at rest, the focus that steered it, the EEG the focus was found in
+MUSIC_GROUP, STEMS_GROUP, EFFECTS_GROUP = "Music", "Stems", "Effects"
 FOCUS_GROUP, EEG_GROUP = "Focus", "EEG"
 # Their colours, which the results of each kind take on the dashboard too.
 GROUP_COLOURS: dict[str, Colour] = {
     EEG_GROUP: "teal", FOCUS_GROUP: "purple", MUSIC_GROUP: "pink", STEMS_GROUP: "pink",
-    OCCLUSION_GROUP: "pink",
+    EFFECTS_GROUP: "pink",
 }  # fmt: skip
 CAPTIONS = {DETECTION: "chance of focus under the protocol", CONTROL: "the state it followed",
+            PRESENCE: "0 none, 1 fully cut",
             OCCLUSION: "0 unoccluded, 1 fully occluded"}  # fmt: skip
 SIGNAL_UNIT = "µV"
 # the colours the states are drawn in
@@ -318,22 +329,26 @@ def stem_tracks(
     return tracks, data
 
 
-def occlusion_track(session: SessionFolder, start_s: float) -> Track | None:
-    """How occluded the music was, beginning with it at ``start_s``, held from one change to
-    the next, the area under it tinted; None without its measure."""
-    occlusion = session.occlusion()
-    if occlusion is None or len(occlusion) == 0:
-        return None
-    edges = [0, *(np.flatnonzero(np.diff(occlusion)) + 1).tolist(), len(occlusion)]
+def effect_tracks(session: SessionFolder, start_s: float) -> list[Track]:
+    """How far the music was through each of its effects at rest, in their order, beginning
+    with it at ``start_s``, held from one change to the next, the area under it tinted; none
+    without their measure."""
+    measured = session.rest_effects()
+    if measured is None or len(measured[1]) == 0:
+        return []
+    effects, through = measured
+    edges = [0, *(np.flatnonzero(np.diff(through)) + 1).tolist(), len(through)]
     steps = [
         CurveStep(start_s=start_s + a / METER_HZ, end_s=start_s + b / METER_HZ,
-                  value=float(occlusion[a]), colour=None)
+                  value=float(through[a]), colour=None)
         for a, b in zip(edges, edges[1:], strict=False)
     ]  # fmt: skip
-    return CurveTrack(
-        id=OCCLUSION, title=TITLES[OCCLUSION], caption=CAPTIONS[OCCLUSION], steps=steps,
-        reference=0.0, above=GROUP_COLOURS[OCCLUSION_GROUP], below=None, bands=[], stepped=True,
-    )  # fmt: skip
+    return [
+        CurveTrack(id=effect, title=TITLES[effect], caption=CAPTIONS[effect], steps=steps,
+                   reference=0.0, above=GROUP_COLOURS[EFFECTS_GROUP], below=None, bands=[],
+                   stepped=True)
+        for effect in effects
+    ]  # fmt: skip
 
 
 def clips_of(playing: np.ndarray, start_s: float) -> list[Clip]:
@@ -438,9 +453,9 @@ def session_tracks(folder: Path) -> SessionTracks:
     focus: list[Track] = [detection_track(session, end_s)]
     sound = sound_tracks(session, music[0] if music else None, start_s, end_s)
     stems, stem_data = stem_tracks(session, music[0].start_s) if music else ([], {})
-    occluded = occlusion_track(session, music[0].start_s) if music else None
+    effects = effect_tracks(session, music[0].start_s) if music else []
     grouped = [(MUSIC_GROUP, sound), *([(STEMS_GROUP, stems)] if stems else []),
-               *([(OCCLUSION_GROUP, [occluded])] if occluded else []),
+               *([(EFFECTS_GROUP, effects)] if effects else []),
                (FOCUS_GROUP, focus), (EEG_GROUP, signals)]  # fmt: skip
     groups = [TrackGroup(title=title, colour=GROUP_COLOURS[title], tracks=tracks)
               for title, tracks in grouped]  # fmt: skip

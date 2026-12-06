@@ -26,6 +26,7 @@ from adamus.protocol import block_spans
 from adamus.realtime.clock import Clock, TimeSource
 from adamus.realtime.eeg_source import HeadsetSource, RecordingSource
 from adamus.realtime.recent_samples import RecentSamples
+from adamus.realtime.rest_effects import EFFECTS
 from adamus.realtime.session_recorder import SessionRecorder
 from adamus.realtime.song_mixer import Decision
 from adamus.session_format import (
@@ -98,8 +99,9 @@ class Music(Protocol):
     def prepare(self, song: Path) -> None: ...
 
     # Plays the song readied, at rest at first, recorded into ``recording``, its stems measured
-    # into ``stems`` and how occluded it was into ``occlusion``; the time of day it began.
-    def start(self, recording: Path, stems: Path, occlusion: Path) -> float: ...
+    # into ``stems`` and how far it was through its effects at rest into ``rest_effects``; the
+    # time of day it began.
+    def start(self, recording: Path, stems: Path, rest_effects: Path) -> float: ...
 
     def want(self, state: str) -> None: ...
 
@@ -111,7 +113,10 @@ class Music(Protocol):
     def rest(self) -> dict[str, float]: ...  # how loud the stems that play at rest play there
 
     @property
-    def makeup(self) -> float: ...  # how much the bed is raised, occluded at rest
+    def makeup(self) -> float: ...  # how much the bed is raised at rest
+
+    @property
+    def bass(self) -> float: ...  # how much the bass of the bed is raised at rest
 
     @property
     def dropouts(self) -> int: ...  # blocks the output played before they were ready
@@ -248,11 +253,11 @@ class Session:
         self._event(EVENT_STREAM_START, board_id=source.board_id, fs=self._fs)
         self._stage = STAGE_MUSIC
         self._music_began = devices.music.start(
-            recorder.audio_wav, recorder.stems, recorder.occlusion
+            recorder.audio_wav, recorder.stems, recorder.rest_effects
         )
         self._recorder.event(
             EVENT_MUSIC_START, self._music_began, self._received, rest=devices.music.rest,
-            makeup=devices.music.makeup,
+            makeup=devices.music.makeup, bass=devices.music.bass, effects=list(EFFECTS),
         )  # fmt: skip
         self._record_music()
         self._stage = STAGE_LOOP

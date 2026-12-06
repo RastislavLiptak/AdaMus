@@ -40,11 +40,11 @@ GAIN_TOLERANCE = 1e-3
 # TASLP 2024) measures how music follows a time-varying control: Pearson's correlation of the
 # control with what is measured of the audio, frame by frame, that measure smoothed over a second
 # (its "micro" correlation, of one piece). What AdaMus changes between the states is the timbre of
-# the music (occluded at rest, its bed alone), not its loudness (makeup gain), so what is measured
-# is the spectral centroid, the correlate of brightness (Schubert & Wolfe, Acta Acustica 2006).
-# Each song of the library rendered whole in each state (2026-12-06), it told them apart best of
-# the measures of brightness with no cut-off to choose: r 0.91 the median, 0.82 the least; the
-# loudness 0.40 and 0.16.
+# the music (its effects at rest, its bed alone), not its loudness (makeup gain), so what is
+# measured is the spectral centroid, the correlate of brightness (Schubert & Wolfe, Acta Acustica
+# 2006). Each song of the library rendered whole in each state (2026-12-06), it told them apart best
+# of the measures of brightness with no cut-off to choose; with the presence cut at rest too
+# (2026-12-07): r 0.94 the median, 0.85 the least; the loudness 0.41 and 0.22.
 SPECTRUM_FRAMES = 2048  # samples in a frame (43 ms at 48 kHz); half or twice moves r by under 0.02
 FRAME_HOP = SPECTRUM_FRAMES // 4
 SMOOTH_S = 1.0  # as Music ControlNet; a moving average (Savitzky-Golay of first order), which

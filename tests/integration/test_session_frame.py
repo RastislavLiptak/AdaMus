@@ -51,6 +51,7 @@ from tests.support.short_sessions import (
     short_session,
 )
 from tests.support.stand_in_devices import (
+    BASS,
     MAKEUP,
     REST,
     SPEAKERS,
@@ -91,7 +92,8 @@ class TestSessionFrame:
         assert short.music.recording == short.directory / c.FILE_AUDIO
         assert (short.music.started, short.music.stopped) == (1, 1)
         (began,) = short.events_of("MUSIC_START")
-        assert (began["rest"], began["makeup"]) == (REST, MAKEUP)  # how it plays at rest
+        assert (began["rest"], began["makeup"], began["bass"]) == (REST, MAKEUP, BASS)  # at rest
+        assert began["effects"] == ["presence", "occlusion"]  # in their order
         first = short.music_lines[0]
         assert (first["kind"], first["state"]) == ("start", c.REST)
 
@@ -167,7 +169,7 @@ class TestSessionFrame:
         assert {path.name for path in short.directory.iterdir()} == {
             "config.yaml", "focus_model.json", "meta.json", "raw.csv", "filtered.f32",
             "ticks.jsonl", "events.jsonl", "adamus.log", "song", "audio.wav",
-            "stems.f32", "occlusion.f32",
+            "stems.f32", "rest_effects.f32",
         }  # fmt: skip
         assert short.directory.name.endswith("_S01")
 

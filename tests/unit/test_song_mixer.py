@@ -6,23 +6,23 @@ where it sounds, in bars of four, its vocals pausing where PAUSES says. Each bar
 unlike the one before (DRIFT_DB) and plays a chord none near it plays: its bed is one riff with
 no seam to go back at, so that at rest the song plays on as in focus, and after its last beat
 jumps back to its first (conductor). Each stem is a constant LEVEL, and the music is played once
-per stem with only that stem sounding, so that the output is that stem's gain; the music is not
-occluded (Unoccluded) but where a test says so.
+per stem with only that stem sounding, so that the output is that stem's gain; the music does not
+step back at rest (Unaffected) but where a test says so.
 """
 
 import numpy as np
 import pytest
 
 from adamus import constants as c
-from adamus.realtime.occlusion import Occlusion
+from adamus.realtime.rest_effects import RestEffects
 from adamus.realtime.song_mixer import (
     CARRY_S,
     JUMP_FADE_S,
     LEAD_S,
     LINE_WAIT_S,
     MAX_WAIT_S,
-    OCCLUSION_S,
     OUT_WAIT_S,
+    SET_IN_S,
     SLOW_FADE_S,
     VOCAL_FADE_S,
     Decision,
@@ -54,8 +54,8 @@ REGISTER = {"drums": 3000.0, "bass": 100.0, "other": 500.0, "piano": 800.0, "gui
 POWER = {"drums": 1.0, "vocals": 1.0, "bass": 0.3, "other": 0.3, "piano": 0.3, "guitar": 0.3}
 
 
-class Unoccluded(Occlusion):
-    """Occludes nothing: the output is the gains of the stems, as they are."""
+class Unaffected(RestEffects):
+    """Changes nothing at rest: the output is the gains of the stems, as they are."""
 
     def apply(self, sound: np.ndarray, direct: np.ndarray) -> np.ndarray:
         return sound
@@ -106,10 +106,10 @@ def stems_of(sounding=STEMS, level=LEVEL, names=STEMS, silent=None):
 def mixer(sounding=STEMS, **given):
     level = given.pop("level", LEVEL)
     silent = given.pop("silent", None)
-    occlusion = given.pop("occlusion", Unoccluded(RATE, 1.0))
+    rest_effects = given.pop("rest_effects", Unaffected(RATE, 1.0, 1.0))
     names = given.get("names", STEMS)
     stems = stems_of(sounding, level, names, silent)
-    return Mixer(stems, RATE, analysis(**given), occlusion)
+    return Mixer(stems, RATE, analysis(**given), rest_effects)
 
 
 def play(music, seconds, states=()):
@@ -648,7 +648,7 @@ def test_at_rest_the_music_goes_where_its_conductor_says_and_focus_on_from_where
     stems = {bar_songs.BED: np.full((frame(len(song.beats) * BEAT_S), 2), LEVEL, dtype=np.int16)}
 
     def heard(states):
-        music = Mixer(stems, RATE, song, Unoccluded(RATE, 1.0))
+        music = Mixer(stems, RATE, song, Unaffected(RATE, 1.0, 1.0))
         play(music, 14.5, states)
         return [(d.kind, d.song_s) for d in decisions_of(music)]
 
@@ -695,7 +695,7 @@ def test_each_stem_is_measured_as_it_played_slice_by_slice_in_the_order_of_the_s
 def test_the_meter_has_its_rows_a_second_whatever_the_rate_of_the_output():
     rate = 1050  # not a whole number of frames a row
     stems = {name: np.full((round(SECONDS * rate), 2), LEVEL, dtype=np.int16) for name in STEMS}
-    music = Mixer(stems, rate, analysis(), Unoccluded(rate, 1.0))
+    music = Mixer(stems, rate, analysis(), Unaffected(rate, 1.0, 1.0))
     music.render(3 * rate)
     assert [len(measured) for measured in music.measured()] == [3 * METER_HZ] * 2
 
@@ -722,12 +722,13 @@ def test_the_music_is_the_same_whatever_blocks_it_is_rendered_in():
         assert np.array_equal(measured, expected_too)
 
 
-def occlusion(states, seconds):
-    """How occluded the music was, row by row of the stems' meter, over ``seconds``."""
+def through(states, seconds):
+    """How far the music was through its effects at rest, row by row of the stems' meter, over
+    ``seconds``."""
     music = mixer()
     play(music, seconds, states)
-    _, occluded = music.measured()
-    return occluded
+    _, measured = music.measured()
+    return measured
 
 
 def row(seconds: float) -> int:
@@ -735,60 +736,63 @@ def row(seconds: float) -> int:
     return round(seconds * METER_HZ) - 1
 
 
-def test_the_music_is_occluded_from_its_start_at_rest():
-    assert np.all(occlusion([], 2.0) == 1.0)
+def test_the_music_goes_through_the_effects_at_rest_from_its_start():
+    assert np.all(through([], 2.0) == 1.0)
 
 
-def test_occlusion_lifts_with_the_instruments_over_the_beat_they_come_in_at_on_their_curve():
+def test_the_effects_lift_with_the_instruments_over_the_beat_they_come_in_at_on_their_curve():
     heard = gains(2.0, [(0.2, c.FOCUS)])  # the next beat at 0.5 s of output
-    occluded = occlusion([(0.2, c.FOCUS)], 2.0)
-    assert occluded[row(0.5)] == 1.0  # not before the beat
+    measured = through([(0.2, c.FOCUS)], 2.0)
+    assert measured[row(0.5)] == 1.0  # not before the beat
     for at_s in (0.6, 0.75, 0.9, 1.0):
-        assert occluded[row(at_s)] == pytest.approx(1 - heard["drums"][frame(at_s) - 1], abs=1e-6)
-    assert np.all(occluded[row(1.0) + 1 :] == 0.0)
+        assert measured[row(at_s)] == pytest.approx(1 - heard["drums"][frame(at_s) - 1], abs=1e-6)
+    assert np.all(measured[row(1.0) + 1 :] == 0.0)
 
 
-def test_occlusion_sets_in_slower_from_the_beat_the_instruments_leave_at():
+def test_the_effects_set_in_slower_from_the_beat_the_instruments_leave_at():
     states = [(0.2, c.FOCUS), (3.2, c.REST)]  # rest from the beat at 3.5 s of output
-    occluded = occlusion(states, 3.5 + OCCLUSION_S + 0.5)
-    assert OCCLUSION_S > BEAT_S
-    assert occluded[row(3.5)] == 0.0
-    halfway = row(3.5 + OCCLUSION_S / 2)
-    assert occluded[halfway] == pytest.approx(np.sqrt(0.5), abs=1e-3)  # the occlusion: equal power
-    assert occluded[row(3.5 + OCCLUSION_S) - 1] < 1.0
-    assert np.all(occluded[row(3.5 + OCCLUSION_S) + 1 :] == 1.0)
+    measured = through(states, 3.5 + SET_IN_S + 0.5)
+    assert SET_IN_S > BEAT_S
+    assert measured[row(3.5)] == 0.0
+    halfway = row(3.5 + SET_IN_S / 2)
+    assert measured[halfway] == pytest.approx(np.sqrt(0.5), abs=1e-3)  # on the equal-power curve
+    assert measured[row(3.5 + SET_IN_S) - 1] < 1.0
+    assert np.all(measured[row(3.5 + SET_IN_S) + 1 :] == 1.0)
 
 
-def test_the_share_heard_direct_falls_to_wherever_it_goes_on_the_curve_of_the_occlusion():
-    """Halfway, the occlusion has risen to the equal-power middle of where it goes."""
+def test_the_share_heard_direct_falls_to_wherever_it_goes_on_the_curve_of_the_effects():
+    """Halfway, the share through the effects has risen to the equal-power middle of where it
+    goes."""
     falling = Share(begin=0, length=100, start=1.0, end=0.5)
     assert falling.at(0) == 1.0 and falling.at(100) == pytest.approx(0.5)
     assert falling.at(50) == pytest.approx(1 - np.sqrt(0.5 * 0.5**2))
 
 
-def test_vocals_singing_on_to_their_pause_at_rest_sink_into_the_occluded_music():
+def test_vocals_singing_on_to_their_pause_at_rest_sink_into_the_music_at_rest():
     states = [(0.2, c.FOCUS), (8.7, c.REST)]  # rest at the beat at 9 s of output, a pause at 11
     vocals = gains(12.0, states)["vocals"]
-    occluded = occlusion(states, 12.0)
-    assert vocals[frame(10.0)] == 1.0 and occluded[row(10.0)] > 0.7  # its highs 10 dB down
-    assert occluded[row(9.25)] > 0.35  # falling from the beat on
+    measured = through(states, 12.0)
+    assert vocals[frame(10.0)] == 1.0 and measured[row(10.0)] > 0.7  # its highs 10 dB down
+    assert measured[row(9.25)] > 0.35  # falling from the beat on
 
 
-def test_occlusion_turns_back_from_where_it_is_however_often_the_state_turns():
+def test_the_effects_turn_back_from_where_it_is_however_often_the_state_turns():
     """Focus, rest and focus a beat apart: it turns each time without a jump, lifting over one
     beat from wherever it had come to."""
     states = [(0.2, c.FOCUS), (1.2, c.REST), (1.7, c.FOCUS), (2.2, c.REST), (2.7, c.FOCUS)]
-    occluded = occlusion(states, 5.0)
-    steps = np.abs(np.diff(occluded))
+    measured = through(states, 5.0)
+    steps = np.abs(np.diff(measured))
     assert steps.max() < 0.25  # each 10 ms; no jump back to where it began
     turned = row(2.0)  # rest from 1.5 s set in for half a beat before focus at 2.0 s
-    assert 0.0 < occluded[turned] < 1.0
-    assert np.all(occluded[row(3.5) + 1 :] == 0.0)  # in focus a beat after the last turn
+    assert 0.0 < measured[turned] < 1.0
+    assert np.all(measured[row(3.5) + 1 :] == 0.0)  # in focus a beat after the last turn
 
 
-def test_occluded_at_rest_the_bed_is_raised_by_its_makeup_gain_and_clear_in_focus():
-    """A constant stem passes the partition whole, so the bed reads its makeup gain at rest."""
-    heard = play(mixer(("bass",), occlusion=Occlusion(RATE, 2.0)), 2.0, [(0.2, c.FOCUS)])
+def test_at_rest_the_bed_is_raised_by_its_makeup_gains_and_in_focus_as_it_is():
+    """A constant stem passes the effects whole and is all bass, so the bed reads the makeup
+    gain of its bass at rest."""
+    effects = RestEffects(RATE, 2.5, 2.0)
+    heard = play(mixer(("bass",), rest_effects=effects), 2.0, [(0.2, c.FOCUS)])
     gain = heard * FULL_SCALE / LEVEL
     assert gain[frame(0.4)] == pytest.approx(2.0, abs=1e-3)
     assert gain[frame(1.5)] == pytest.approx(1.0, abs=1e-3)

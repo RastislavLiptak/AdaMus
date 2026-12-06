@@ -19,6 +19,7 @@ from adamus.protocol import BlockSpan, block_spans
 from adamus.session_format import (
     EVENT_MUSIC_START,
     METER,
+    OCCLUSION,
     RAW_SEPARATOR,
     Event,
     Meta,
@@ -95,13 +96,18 @@ class SessionFolder:
         width = len(names) * len(METER)
         return names, values[: len(values) // width * width].reshape(-1, len(names), len(METER))
 
-    def occlusion(self) -> np.ndarray | None:
-        """How occluded the music was at the end of each row of its stems' meter
-        (session_format); None when it never began or was not measured so."""
-        path = self.directory / c.FILE_OCCLUSION
-        if self.music_began is None or not path.is_file():
+    def rest_effects(self) -> tuple[list[str], np.ndarray] | None:
+        """The effects at rest the music went through, in their order, and how far it was
+        through them at the end of each row of its stems' meter (session_format); None when it
+        never began or was not measured so. A session from before they were named went through
+        its occlusion alone, measured in occlusion.f32."""
+        began = self.event(EVENT_MUSIC_START)
+        if began is None:
             return None
-        return np.fromfile(path, dtype=np.float32)
+        path = self.directory / (c.FILE_REST_EFFECTS if "effects" in began else c.FILE_OCCLUSION)
+        if not path.is_file():
+            return None
+        return began.get("effects", [OCCLUSION]), np.fromfile(path, dtype=np.float32)
 
     def music_moves(self) -> list[tuple[float, str, float]]:
         """What the music did, as adamus.log says (session_format.MUSIC_LOG): when it was
