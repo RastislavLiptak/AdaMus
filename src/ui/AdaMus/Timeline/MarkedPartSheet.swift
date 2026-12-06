@@ -1,66 +1,92 @@
-// A part of a session, marked on its timeline with Shift and a drag: the program cuts it out of
-// the data of the session as one JSON document (the session, a summary of the part, the blocks,
-// every step of the detector, the music, the electrodes, the log, the events, the
-// configuration, the files), to be read here or copied.
+// A part of a session, marked on its timeline with a drag (Shift: over every track; Option: over
+// the tracks it crosses): where it lies and over what, where its data lies in the files of the
+// session, copied as one JSON document to be read elsewhere (by Claude, say), not shown, as it is
+// not for reading here; and a comment written on it, at once: its field has the focus. It is
+// added by its button or Return, as a reply is in the comments.
 import AppKit
 import SwiftUI
 
 struct MarkedPartSheet: View {
     let part: MarkedPart
     let session: String
-    /// The part cut out of the data by the program.
+    /// The tracks marked, by their titles.
+    let tracks: String
+    /// Where the data of the part lies, as the program writes it.
     let read: () async throws -> String
+    /// Adds a comment on the part; throws why it could not be.
+    let comment: (String) async throws -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var excerpt: String?
+    @State private var draft = ""
     @State private var problem: String?
+    @State private var isAdding = false
+    @State private var isCopied = false
+    @FocusState private var isWriting: Bool
 
     var body: some View {
         Form {
             Section {
                 LabeledContent("Session", value: session)
-                LabeledContent("Part", value: Self.span(of: part))
-            }
-            Section("Data") {
-                if let excerpt {
-                    Text(excerpt)
-                        .font(.callout.monospaced())
-                        .textSelection(.enabled)
-                } else if let problem {
-                    Label(problem, systemImage: "xmark.octagon").foregroundStyle(.red)
-                } else {
-                    ProgressView()
+                LabeledContent("Part", value: part.span)
+                LabeledContent("Tracks", value: tracks)
+                LabeledContent("Data Location") {
+                    Button(isCopied ? "Copied" : "Copy", systemImage: isCopied ? "checkmark" : "doc.on.doc") { copy() }
                 }
+            }
+            Section("Comment") {
+                TextField("Comment", text: $draft, prompt: Text("Write a comment"), axis: .vertical)
+                    .lineLimit(Metrics.commentLines)
+                    .labelsHidden()
+                    .focused($isWriting)
+                    .onSubmit(add)
+            }
+            if let problem {
+                Label(problem, systemImage: "xmark.octagon").foregroundStyle(.red)
             }
         }
         .formStyle(.grouped)
         .frame(width: Metrics.markedPartSheet.width, height: Metrics.markedPartSheet.height)
         .navigationTitle("Part of the Session")
-        .task {
-            do {
-                excerpt = try await read()
-            } catch {
-                problem = error.localizedDescription
-            }
-        }
+        .onAppear { isWriting = true }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Close") { dismiss() }
+                Button("Cancel") { dismiss() }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Copy") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(excerpt ?? "", forType: .string)
-                    dismiss()
-                }
-                .disabled(excerpt == nil)
+                Button("Add Comment", action: add).disabled(text.isEmpty || isAdding)
             }
         }
     }
 
-    /// From when to when the part lies, as the timeline writes times, and how long it is.
-    static func span(of part: MarkedPart) -> String {
-        let length = (part.endS - part.startS).formatted(.number.precision(.fractionLength(1)))
-        return "\(ValueFormatting.clock(part.startS, tenths: true)) – "
-            + "\(ValueFormatting.clock(part.endS, tenths: true)) (\(length) s)"
+    private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Where the data lies, into the clipboard of the computer, as the program writes it then.
+    private func copy() {
+        problem = nil
+        isCopied = false
+        Task {
+            do {
+                let written = try await read()
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(written, forType: .string)
+                isCopied = true
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
+    }
+
+    private func add() {
+        guard !text.isEmpty, !isAdding else { return }
+        problem = nil
+        isAdding = true
+        Task {
+            do {
+                try await comment(text)
+                dismiss()
+            } catch {
+                problem = error.localizedDescription
+            }
+            isAdding = false
+        }
     }
 }

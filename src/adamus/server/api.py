@@ -8,11 +8,14 @@ user, or a web page in a browser) cannot delete sessions or start one.
 The songs of the library are shown, played and deleted through it too: a song is added from a
 recording in the background while the app follows it, into a draft, which goes into the library
 once named, as a song of the library is changed in one; a session keeps a copy of its song, which
-its overview shows and plays as it was then.
+its overview shows and plays as it was then. A part of the timeline of a session is told where
+its data lies, and is commented on (server.comments).
 """
 
 import secrets
 import threading
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated
@@ -23,14 +26,19 @@ from fastapi.responses import FileResponse
 from adamus import constants as c
 from adamus.errors import AdamusError
 from adamus.evaluation.session_reader import load_session_folder
+from adamus.server import comments
 from adamus.server.api_models import (
     Adding,
     AudioOutputs,
+    Comment,
+    CommentResolved,
+    CommentText,
     Dashboard,
     DraftKept,
     Electrode,
     Excerpt,
     HeadModel,
+    NewComment,
     NewSessionForm,
     Recording,
     RunState,
@@ -56,6 +64,7 @@ from adamus.session_format import is_session_name
 from adamus.song_library import AUDIO_FILE, Library, cover_in, stem_files
 
 TOKEN_HEADER = "X-AdaMus-Token"
+TRACKS_SEPARATOR = ","  # between the ids of the tracks of a part
 ACCEPTED, NO_CONTENT = 202, 204  # HTTP status codes of success
 NOT_FOUND, CONFLICT, INVALID = 404, 409, 422  # and of failure
 MAX_PAGE = 1000  # sessions or songs on one page of their list, at most
@@ -135,6 +144,7 @@ def create_api() -> FastAPI:
     add_session_routes(api)
     add_change_routes(api)
     add_excerpt_route(api)
+    add_comment_routes(api)
     add_electrode_routes(api)
     add_new_session_routes(api)
     add_song_routes(api)
@@ -158,6 +168,13 @@ def folder_of(services: Services, session_id: str) -> Path:
     if folder is None:
         raise HTTPException(NOT_FOUND, f"no session {session_id}")
     return folder
+
+
+def session_folder(services: Using, session_id: str) -> Path:
+    return folder_of(services, session_id)
+
+
+Folder = Annotated[Path, Depends(session_folder)]  # of the session of the path
 
 
 def tracks_of(services: Services, session_id: str) -> SessionTracks:
@@ -287,17 +304,63 @@ def add_electrode_routes(api: FastAPI) -> None:
 
 
 def add_excerpt_route(api: FastAPI) -> None:
-    """A part of the timeline of a stored session, cut out of its data."""
+    """A part of the timeline of a stored session: where it lies in the files of the session."""
 
     @api.get("/api/sessions/{session_id}/excerpt")
-    def excerpt(services: Using, session_id: str, start_s: float, end_s: float) -> Excerpt:
-        tracks = tracks_of(services, session_id)
-        start, end = max(start_s, tracks.timeline.start_s), min(end_s, tracks.timeline.end_s)
+    def excerpt(
+        services: Using, session_id: str, start_s: float, end_s: float, tracks: str | None = None
+    ) -> Excerpt:
+        """``tracks``: the ids of the tracks marked, by commas; none: every track."""
+        shown = tracks_of(services, session_id)
+        start, end = max(start_s, shown.timeline.start_s), min(end_s, shown.timeline.end_s)
         if end <= start:
             raise HTTPException(
                 INVALID, "the part ends before it begins, or lies outside the session"
             )
-        return Excerpt(text=excerpt_of(folder_of(services, session_id), tracks, start, end))
+        marked = None if tracks is None else tracks.split(TRACKS_SEPARATOR)
+        return Excerpt(text=excerpt_of(folder_of(services, session_id), shown, start, end, marked))
+
+
+def add_comment_routes(api: FastAPI) -> None:
+    """The comments on parts of a stored session: each change answers with all of them."""
+    path = "/api/sessions/{session_id}/comments"
+
+    @api.get(path)
+    def session_comments(folder: Folder) -> list[Comment]:
+        with answered():
+            return comments.comments_in(folder)
+
+    @api.post(path)
+    def add_comment(folder: Folder, new: NewComment) -> list[Comment]:
+        with answered():
+            return comments.add(folder, new)
+
+    @api.post(path + "/{comment_id}")
+    def reply(folder: Folder, comment_id: str, said: CommentText) -> list[Comment]:
+        with answered():
+            return comments.reply(folder, comment_id, said.text)
+
+    @api.patch(path + "/{comment_id}")
+    def resolve(folder: Folder, comment_id: str, said: CommentResolved) -> list[Comment]:
+        with answered():
+            return comments.resolve(folder, comment_id, said.resolved)
+
+    @api.delete(path + "/{comment_id}/{entry_id}")
+    def delete_entry(folder: Folder, comment_id: str, entry_id: str) -> list[Comment]:
+        with answered():
+            return comments.delete(folder, comment_id, entry_id)
+
+
+@contextmanager
+def answered() -> Generator[None]:
+    """A comment or an entry that is not there is not found, and a file of comments that cannot
+    be read is said why."""
+    try:
+        yield
+    except LookupError as problem:
+        raise HTTPException(NOT_FOUND, str(problem)) from problem
+    except AdamusError as problem:
+        raise HTTPException(INVALID, str(problem)) from problem
 
 
 def why_busy(services: Services) -> str:

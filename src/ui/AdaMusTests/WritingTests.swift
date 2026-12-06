@@ -124,16 +124,16 @@ struct ConsoleLineTests {
     @Test func aCopiedLineIsItsTimeItsSourceAndItsTextBetweenTabs() {
         let time = ValueFormatting.clock(65.3, tenths: true)
         let line = ConsoleLine(timeS: 65.3, source: "Detector", severity: .warning, text: "No signal.")
-        #expect(ConsolesInspector.Line(id: 0, line: line).copied == "\(time)\tDetector\tNo signal.")
+        #expect(TimelineInspector.Line(id: 0, line: line).copied == "\(time)\tDetector\tNo signal.")
         let unsourced = ConsoleLine(timeS: 65.3, source: nil, severity: .info, text: "Started.")
-        #expect(ConsolesInspector.Line(id: 1, line: unsourced).copied == "\(time)\tStarted.")
+        #expect(TimelineInspector.Line(id: 1, line: unsourced).copied == "\(time)\tStarted.")
     }
 
     @Test func aLogShowsTheLinesThatCameByThePlayheadOneAtItToo() {
         let lines = [0.0, 1, 2, 3].map { ConsoleLine(timeS: $0, source: nil, severity: .info, text: "at \($0)") }
-        #expect(ConsolesInspector.heard(lines, by: -1) == 0)  // before the session
-        #expect(ConsolesInspector.heard(lines, by: 1.5) == 2)
-        #expect(ConsolesInspector.heard(lines, by: 2) == 3)
-        #expect(ConsolesInspector.heard(lines, by: 10) == 4)
+        #expect(TimelineInspector.heard(lines, by: -1) == 0)  // before the session
+        #expect(TimelineInspector.heard(lines, by: 1.5) == 2)
+        #expect(TimelineInspector.heard(lines, by: 2) == 3)
+        #expect(TimelineInspector.heard(lines, by: 10) == 4)
     }
 }

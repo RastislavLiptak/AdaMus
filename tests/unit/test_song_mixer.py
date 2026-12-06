@@ -235,6 +235,13 @@ def test_going_to_rest_the_vocals_sing_on_to_their_next_pause():
     assert vocals[frame(11.0 + VOCAL_FADE_S)] == 0.0
 
 
+def test_going_to_rest_the_vocals_sing_on_to_a_pause_exactly_as_far_as_their_wait():
+    states = [(0.2, c.FOCUS), (7.7, c.REST)]  # rest at the beat at 9 s of the song; a pause at 12
+    assert 12.0 - 9.0 == OUT_WAIT_S
+    sung = vocals(12.0, states)
+    assert np.all(sung[frame(8.0) : frame(11.0)] == 1.0) and sung[frame(11.0 + VOCAL_FADE_S)] == 0
+
+
 def test_going_to_rest_the_vocals_finish_a_line_ending_soon_and_fade_through_a_longer_one():
     """A line cut off at a breath within it, or sung on for seconds, was heard as a fault
     (2026-12-01): rest at the beat at 9.5 s of the song, the line ends 2.5 s on, at 12 s: sung
@@ -284,6 +291,28 @@ def test_going_to_rest_the_vocals_sing_through_a_break_on_to_their_pause_after_i
     sung = vocals(9.5, TO_REST_AT_5_5, unheard=silent_rest(6.5, 7.5), pauses=pauses)
     assert np.all(sung[frame(4.5) : frame(9.0 - START_S)] == 1.0)
     assert sung[frame(9.0 - START_S + VOCAL_FADE_S)] == 0.0
+
+
+@pytest.mark.parametrize("silent_s", [VOCAL_FADE_S / 2, VOCAL_FADE_S + 0.3])
+def test_going_to_rest_the_vocals_out_in_their_pause_sing_through_a_break_only_within_its_fade(
+    silent_s,
+):
+    """Their phrase ends at 6 s, in a pause of half a second: the rest falling silent while they
+    go out in it, over VOCAL_FADE_S, would be heard as cut off, so they sing through the break and
+    fade after it; falling silent once they are out, it changes nothing."""
+    pauses = [*PAUSES, [6.0, 6.5]]
+    begin = 6.0 + silent_s
+    sung = vocals(11.0, TO_REST_AT_5_5, unheard=silent_rest(begin, begin + 1.0), pauses=pauses)
+    if silent_s < VOCAL_FADE_S:
+        assert np.all(sung[frame(4.5) : frame(begin + 1.0 - START_S)] == 1.0)
+    else:
+        assert np.array_equal(sung, vocals(11.0, TO_REST_AT_5_5, pauses=pauses))
+
+
+def test_the_vocals_sing_through_a_break_exactly_as_long_as_they_carry():
+    """From 6 s, a bar of the song half silent on either side, as below."""
+    sung = vocals(11.0, TO_REST_AT_5_5, unheard=silent_rest(6.0, 6.0 + CARRY_S))
+    assert np.all(sung[frame(4.5) : frame(6.0 + CARRY_S - START_S)] == 1.0)
 
 
 def test_going_to_rest_the_vocals_pausing_before_a_break_are_out_before_it():
@@ -354,14 +383,15 @@ def test_vocals_faded_out_by_the_beat_come_in_again_as_after_any_switch():
     assert sung[frame(begin + VOCAL_FADE_S)] == 1.0
 
 
-def test_vocals_under_half_as_loud_where_focus_comes_back_fade_out_and_wait_for_a_line():
+@pytest.mark.parametrize("focus_s", [7.3, 7.1])
+def test_vocals_under_half_as_loud_where_focus_comes_back_fade_out_and_wait_for_a_line(focus_s):
     """Rest at the beat at 5.5 s of the song fades them out over SLOW_FADE_S; focus at the beat at
-    7.3 s, 1.8 s into the fade, where they are under half as loud: they fade on out, and come in
-    just before the line at 13 s, not at once."""
+    7.3 s, 1.8 s into the fade, or at 7.1 s, where they are under half as loud: they fade on out,
+    and come in just before the line at 13 s, not at once."""
     gaps = [*PAUSES[:3], [16.5, 17.0], PAUSES[3]]
-    states = [(0.2, c.FOCUS), (4.2, c.REST), (6.2, c.FOCUS)]
-    sung = vocals(12.0, states, beats=beats_with(7.3), gaps=gaps)
-    focus = frame(7.3 - START_S)
+    states = [(0.2, c.FOCUS), (4.2, c.REST), (6.05, c.FOCUS)]
+    sung = vocals(12.0, states, beats=beats_with(focus_s), gaps=gaps)
+    focus = frame(focus_s - START_S)
     assert 0.0 < sung[focus] < 0.5 and np.all(np.diff(sung[focus : frame(6.5)]) <= 0.0)
     begin = 13.0 - BEFORE_LINE_S - START_S
     assert np.all(sung[frame(6.5) : frame(begin)] == 0.0)
@@ -390,6 +420,13 @@ def test_vocals_still_singing_as_they_fade_out_come_back_at_once_from_where_they
     assert sung[frame(5.0)] == pytest.approx(np.sqrt(1 - 0.5 / SLOW_FADE_S), abs=0.01)
     assert sung[frame(5.0 + VOCAL_FADE_S)] == 1.0
     assert np.all(np.abs(np.diff(sung[frame(IN_BY) :])) < 0.01)
+
+
+def test_vocals_exactly_half_as_loud_where_focus_comes_back_come_back_at_once():
+    """Focus at the beat at 7 s of the song, 1.5 s into their fade, where they are half as loud."""
+    sung = vocals(6.5, [(0.2, c.FOCUS), (4.2, c.REST), (5.7, c.FOCUS)])
+    assert sung[frame(6.0) - 1] == pytest.approx(0.5, abs=0.01)
+    assert sung[frame(6.0 + VOCAL_FADE_S)] == 1.0
 
 
 def test_vocals_turned_back_while_coming_in_in_a_pause_go_back_within_it():
@@ -617,6 +654,7 @@ def test_at_rest_the_music_goes_where_its_conductor_says_and_focus_on_from_where
 
     assert heard([]) == [(START, 6.0), (JUMP, 8.0)]
     assert heard([(12.9, c.FOCUS)]) == [(START, 6.0), (SWITCH, 19.0)]
+    assert heard([(13.4, c.FOCUS)]) == [(START, 6.0), (SWITCH, 19.5)]  # at its last beat
 
 
 def test_the_music_begins_on_a_riff_its_rest_can_rest_on_and_goes_back_to_it_at_the_end():

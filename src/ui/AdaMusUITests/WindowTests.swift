@@ -155,9 +155,23 @@ class WindowTests: XCTestCase {
         for (name, id) in sessions where name != Self.storedSession {
             try askTheProgram("DELETE", "api/sessions/\(id)")
         }
+        if let stored = sessions[Self.storedSession] {
+            for comment in try storedComments() {
+                let first = (comment["entries"] as? [[String: Any]])?.first?["id"] as? String
+                if let id = comment["id"] as? String, let first {
+                    try askTheProgram("DELETE", "api/sessions/\(stored)/comments/\(id)/\(first)")
+                }
+            }
+        }
         for song in try songs() {
             if let id = song["id"] as? String, id != Self.standInSong { try askTheProgram("DELETE", "api/songs/\(id)") }
         }
+    }
+
+    /// The comments on parts of the stored session, as the program keeps them.
+    func storedComments() throws -> [[String: Any]] {
+        let stored = try XCTUnwrap(try sessionIDs()[Self.storedSession], "the stored session")
+        return try askTheProgram("GET", "api/sessions/\(stored)/comments") as? [[String: Any]] ?? []
     }
 
     /// The sessions as the program lists them, by name: their ids.

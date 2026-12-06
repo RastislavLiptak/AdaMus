@@ -76,6 +76,7 @@ FILE_OCCLUSION = "occlusion.f32"  # how occluded the music was (session_format)
 FILE_LOG = "adamus.log"
 FILE_METRICS = "metrics.json"
 FILE_ACTIVITY = "activity.jsonl"  # what the program did around this session
+FILE_COMMENTS = "comments.json"  # what was written about parts of it (server.comments)
 SONG_DIR = "song"  # the song the session played, as the library had it then: a copy of it
 
 # --- Datasets: <DATASETS_DIR>/<dataset>/<recording>/ holds one recording ----------

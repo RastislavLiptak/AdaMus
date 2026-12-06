@@ -248,9 +248,51 @@ struct HeadModel: Decodable, Sendable {
     let triangles: [UInt32]  // three points each, the skin facing outward
 }
 
-/// A part of the timeline, cut out of the data of the session (JSON).
+/// A part of the timeline: the session and where the part lies in its files (JSON).
 struct Excerpt: Decodable, Sendable {
     let text: String
+}
+
+// MARK: - Comments
+
+/// A comment on a part of the timeline, from one time to a later one, over some tracks (nil:
+/// every track), and the replies to it: its first entry is the comment. Resolved, it needs
+/// nothing more.
+struct Comment: Decodable, Identifiable, Hashable, Sendable {
+    let id: String
+    let startS: Double
+    let endS: Double
+    let tracks: [String]?
+    let resolved: Bool
+    let entries: [CommentEntry]
+}
+
+/// What one person wrote on a comment, and when.
+struct CommentEntry: Decodable, Identifiable, Hashable, Sendable {
+    let id: String
+    let author: String
+    let written: String  // ISO 8601, with its offset from UTC
+    let text: String
+
+    var date: Date? { try? Date(written, strategy: .iso8601) }
+}
+
+/// A comment on a part, as it is first written.
+struct NewComment: Encodable {
+    let startS: Double
+    let endS: Double
+    let tracks: [String]?
+    let text: String
+}
+
+/// The text of a reply.
+struct CommentText: Encodable {
+    let text: String
+}
+
+/// Whether a comment is resolved: false, open again.
+struct CommentResolved: Encodable {
+    let resolved: Bool
 }
 
 // MARK: - Dashboard

@@ -29,6 +29,7 @@ final class Workspace {
     /// No sheet or alert lies over the window.
     var isInFront: Bool {
         !isMakingSession && toDelete == nil && problem == nil && session?.timeline?.asked == nil
+            && session?.comments.deleting == nil
     }
 
     /// The sessions again, every page of them; the chosen one stays chosen while it is there.

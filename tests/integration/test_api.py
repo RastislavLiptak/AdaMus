@@ -24,7 +24,8 @@ from adamus.server.api import (
     create_api,
     create_app,
 )
-from adamus.server.api_models import RunState
+from adamus.server.api_models import BACKWARDS, RunState
+from adamus.server.comments import operator
 from adamus.server.dashboard import PENDING
 from adamus.server.electrodes import electrodes_of, head_model
 from adamus.server.excerpt import excerpt_of
@@ -159,7 +160,20 @@ class TestSessions:
             f"/api/sessions/{api.session_id}/excerpt", params={"start_s": 10, "end_s": 20}
         )
         assert answer.status_code == 200
-        assert answer.json() == {"text": excerpt_of(folder, session_tracks(folder), 10.0, 20.0)}
+        assert answer.json() == {
+            "text": excerpt_of(folder, session_tracks(folder), 10.0, 20.0, None)
+        }
+
+    def test_a_part_of_some_tracks_written_out(self, api):
+        folder = api.folder / "sessions" / api.session_id
+        answer = api.client.get(
+            f"/api/sessions/{api.session_id}/excerpt",
+            params={"start_s": 10, "end_s": 20, "tracks": "signal-AF7,stem-drums"},
+        )
+        marked = ["signal-AF7", "stem-drums"]
+        assert answer.json() == {
+            "text": excerpt_of(folder, session_tracks(folder), 10.0, 20.0, marked)
+        }
 
     def test_a_part_is_written_out_as_far_as_the_session_reaches(self, api):
         folder = api.folder / "sessions" / api.session_id
@@ -167,7 +181,7 @@ class TestSessions:
         answer = api.client.get(
             f"/api/sessions/{api.session_id}/excerpt", params={"start_s": -1000, "end_s": 1e6}
         )
-        whole = excerpt_of(folder, session_tracks(folder), timeline.start_s, timeline.end_s)
+        whole = excerpt_of(folder, session_tracks(folder), timeline.start_s, timeline.end_s, None)
         assert answer.json()["text"] == whole
 
     @pytest.mark.parametrize(("start_s", "end_s"), [(20, 10), (10, 10), (1e6, 2e6)])
@@ -379,6 +393,69 @@ class TestSessions:
         assert api.services.catalogue.folder(api.session_id) is not None
         dashboard = api.client.get(f"/api/sessions/{api.session_id}/dashboard").json()
         assert dashboard["pending"] == PENDING
+
+
+class TestComments:
+    """Comments on parts of a stored session: every change answers with all of them."""
+
+    def path(self, api, *rest):
+        return "/".join([f"/api/sessions/{api.session_id}/comments", *rest])
+
+    def test_a_comment_replied_to_resolved_and_deleted(self, api):
+        assert api.client.get(self.path(api)).json() == []
+        new = {"start_s": 10.0, "end_s": 12.5, "tracks": ["signal-AF7"], "text": "Noisy."}
+        (added,) = api.client.post(self.path(api), json=new).json()
+        assert (added["start_s"], added["end_s"], added["tracks"]) == (10.0, 12.5, ["signal-AF7"])
+        assert [(e["author"], e["text"]) for e in added["entries"]] == [(operator(), "Noisy.")]
+        (replied,) = api.client.post(self.path(api, added["id"]), json={"text": "Yes."}).json()
+        reply = replied["entries"][1]
+        assert (reply["author"], reply["text"], added["resolved"]) == (operator(), "Yes.", False)
+        (resolved,) = api.client.patch(self.path(api, added["id"]), json={"resolved": True}).json()
+        assert resolved == replied | {"resolved": True}
+        folder = api.folder / "sessions" / api.session_id
+        assert (
+            api.client.get(self.path(api)).json()
+            == [resolved]
+            == json.loads((folder / c.FILE_COMMENTS).read_text())
+        )
+        (opened,) = api.client.patch(self.path(api, added["id"]), json={"resolved": False}).json()
+        assert opened == replied
+        written = api.client.patch(self.path(api, added["id"], reply["id"]), json={"text": "No."})
+        assert written.status_code == 405  # what is written stays as it was written
+        (left,) = api.client.delete(self.path(api, added["id"], reply["id"])).json()
+        assert left["entries"] == added["entries"]
+        gone = api.client.delete(self.path(api, added["id"], added["entries"][0]["id"]))
+        assert gone.json() == [] and api.client.get(self.path(api)).json() == []
+
+    def test_what_is_not_there_is_not_found_and_what_cannot_be_is_said_why(self, api):
+        (added,) = api.client.post(  # without tracks: over every track, as the app sends it
+            self.path(api), json={"start_s": 1, "end_s": 2, "text": "A."}
+        ).json()
+        assert added["tracks"] is None
+        missing = [
+            api.client.post(self.path(api, "gone"), json={"text": "B."}),
+            api.client.patch(self.path(api, "gone"), json={"resolved": True}),
+            api.client.delete(self.path(api, added["id"], "gone")),
+        ]
+        assert [(m.status_code, m.json()["detail"]) for m in missing] == [
+            (404, "no comment gone"), (404, "no comment gone"), (404, "no entry gone"),
+        ]  # fmt: skip
+        empty = api.client.post(self.path(api, added["id"]), json={"text": " "})
+        assert empty.status_code == 422 and "at least 1 character" in str(empty.json()["detail"])
+        backwards = api.client.post(self.path(api), json={"start_s": 2, "end_s": 1, "text": "C."})
+        assert backwards.status_code == 422 and BACKWARDS in str(backwards.json()["detail"])
+        (api.folder / "sessions" / api.session_id / c.FILE_COMMENTS).write_text("{")
+        broken = api.client.get(self.path(api))
+        assert (
+            broken.status_code == 422 and "comments.json cannot be read" in broken.json()["detail"]
+        )
+
+    def test_the_comments_of_a_session_that_is_not_there(self, api):
+        answer = api.client.get("/api/sessions/20200101-000000_x/comments")
+        assert (answer.status_code, answer.json()["detail"]) == (
+            404,
+            "no session 20200101-000000_x",
+        )
 
 
 class TestNewSession:

@@ -1,7 +1,8 @@
 // A stored session looked at in the window, in one scenario, from its overview to its timeline:
 // its results and what its electrodes record; its details, and its name changed in the toolbar and
 // changed back; its timeline zoomed and its tracks folded; its playhead put and played; its logs
-// read and a line of them copied; a part of it marked, closed, then copied. Nothing it does stays.
+// read and a line of them copied; a part of it marked, cancelled, then copied; a part of some of
+// its tracks commented on, the comment replied to, resolved and deleted. Nothing it does stays.
 import XCTest
 
 final class BrowsingTests: WindowTests {
@@ -12,7 +13,8 @@ final class BrowsingTests: WindowTests {
         try thePlayheadPutByAClickAndMovedByADragPlaysFromThere(lane)
         try theLogShowsItsNewestLineAndStaysWhereItIsScrolledTo(lane)
         try aLineOfTheEventsIsCopiedFromItsMenu()
-        try aPartMarkedIsClosedOrCopiedAsItsData(lane)
+        try aPartMarkedIsCancelledOrCopiedAsWhereItsDataLies(lane)
+        try aPartOfSomeTracksIsCommentedOnRepliedToResolvedAndDeleted(lane)
     }
 
     /// Each result in a box, read as one with its value; the head, whose electrodes say what they
@@ -177,26 +179,121 @@ final class BrowsingTests: WindowTests {
         XCTAssertTrue(app.radioButtons["Events"].vanishes(), "the inspector hidden again")
     }
 
-    /// A part marked with Shift and a drag is cut out of the data of the session: closed, nothing
-    /// is copied; copied, it goes into the clipboard of the computer, as the operator's copy would.
-    private func aPartMarkedIsClosedOrCopiedAsItsData(_ lane: XCUICoordinate) throws {
-        let closed = markPart(from: lane)
+    /// A part marked with Shift and a drag is over every track, and the program says where its
+    /// data lies: cancelled, nothing is copied; copied, it goes into the clipboard of the computer,
+    /// as the operator's copy would, and the sheet stays, for a comment.
+    private func aPartMarkedIsCancelledOrCopiedAsWhereItsDataLies(_ lane: XCUICoordinate) throws {
+        let cancelled = markPart(from: lane, holding: .shift)
+        XCTAssertTrue(text("All Tracks", in: cancelled).exists, "over every track")
         NSPasteboard.general.clearContents()
-        closed.buttons["Close"].click()
-        XCTAssertTrue(closed.vanishes())
+        cancelled.buttons["Cancel"].click()
+        XCTAssertTrue(cancelled.vanishes())
         XCTAssertNil(NSPasteboard.general.string(forType: .string), "nothing copied")
 
-        let sheet = markPart(from: lane)
-        let copy = sheet.buttons["Copy"]
-        XCTAssertTrue(copy.comes { $0.isEnabled }, "once the program has cut the part out")
-        copy.click()
-        XCTAssertTrue(sheet.vanishes())
+        let sheet = markPart(from: lane, holding: .shift)
+        sheet.buttons["Copy"].click()
+        XCTAssertTrue(sheet.buttons["Copied"].appears(), "said so")
         let copied = NSPasteboard.general.string(forType: .string) ?? ""
         let data = try XCTUnwrap(
             try JSONSerialization.jsonObject(with: Data(copied.utf8)) as? [String: Any],
             "the part, as data: \(copied.prefix(300))")
         XCTAssertEqual((data["session"] as? [String: Any])?["name"] as? String, "morning_focus")
-        XCTAssertNotNil(data["detector"] as? [String: Any])
+        XCTAssertTrue((data["part"] as? [String: Any])?["tracks"] is NSNull, "over every track")
+        XCTAssertFalse(containing("raw_csv_lines", in: sheet).exists, "copied, not shown")
+        sheet.buttons["Cancel"].click()
+        XCTAssertTrue(sheet.vanishes())
+    }
+
+    /// With no comment, the inspector says how to make one, its picker where it stands over a log.
+    /// A part marked with Option and a drag down from the lane of the detection is over the tracks
+    /// the drag crossed; a comment on it is written at once and added by Return, and shown in the
+    /// inspector by who wrote it, where it cannot be changed, and tinted over its lanes; its part,
+    /// clicked, puts the playhead at its start; it is replied to by the button of the reply and by
+    /// Return; a reply written meanwhile outside the app (as Claude's, into the folder) is shown
+    /// once the app comes to the front; the comment is resolved, which takes no reply and is no
+    /// longer tinted, and opened again; a reply is deleted alone once asked again, not when the
+    /// question is cancelled, then the comment with the rest: each as the program keeps it.
+    private func aPartOfSomeTracksIsCommentedOnRepliedToResolvedAndDeleted(_ lane: XCUICoordinate) throws {
+        app.toolbars.buttons["Show Inspector"].click()
+        let picker = app.radioButtons["Comments"]
+        XCTAssertTrue(picker.appears())
+        let overALog = picker.frame.minY
+        picker.click()
+        XCTAssertTrue(app.staticTexts["No Comments"].appears(), "how to make one")
+        XCTAssertEqual(picker.frame.minY, overALog, "the picker where it stood, not fallen to the middle")
+        app.toolbars.buttons["Hide Inspector"].click()
+
+        let sheet = markPart(from: lane, holding: .option, down: 120)
+        XCTAssertFalse(text("All Tracks", in: sheet).exists, "not over every track")
+        XCTAssertTrue(containing("Detection", in: sheet).exists, "over the track the drag began on")
+        XCTAssertFalse(sheet.buttons["Add Comment"].isEnabled, "nothing written yet")
+        app.typeText("Noisy here.")  // where the focus is: the field of the comment
+        XCTAssertEqual(sheet.textFields["Comment"].value as? String, "Noisy here.")
+        XCTAssertTrue(sheet.buttons["Add Comment"].isEnabled)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(sheet.vanishes(), "added")
+        XCTAssertTrue(app.staticTexts["Noisy here."].appears(), "in the inspector, among the comments")
+        XCTAssertEqual(picker.value as? Int, 1)
+        let changeable = app.textFields.matching(NSPredicate(format: "value == 'Noisy here.'"))
+        XCTAssertFalse(changeable.firstMatch.exists, "not to be changed")
+        XCTAssertTrue(app.staticTexts[NSFullUserName()].exists, "written by the one at this computer")
+        var stored = try storedComment()
+        XCTAssertTrue(stored.tracks.contains("detection") && stored.tracks.count > 1, "the tracks crossed")
+        XCTAssertEqual(stored.texts, ["Noisy here."])
+        let inThePart = lane.withOffset(CGVector(dx: 75, dy: 0)).screenPoint
+        let tinted = try XCTUnwrap(yellowOfTheLanes(at: inThePart))
+
+        app.buttons.matching(NSPredicate(format: "label CONTAINS ' · '")).firstMatch.click()
+        let start = try XCTUnwrap(try storedComments().first?["start_s"] as? Double)
+        XCTAssertEqual(try playhead(), start, accuracy: 0.1, "the playhead at the start of the part")
+
+        let reply = app.textFields["Reply"]
+        XCTAssertFalse(app.buttons["Reply"].isEnabled, "nothing written yet")
+        reply.click()
+        reply.typeText("Fixed.")
+        app.buttons["Reply"].click()
+        XCTAssertTrue(app.staticTexts["Fixed."].appears(), "the reply under the comment")
+        XCTAssertEqual(reply.value as? String ?? "", "", "the field emptied")
+        reply.click()
+        reply.typeText("Checked.")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.staticTexts["Checked."].appears(), "sent by Return too")
+        XCTAssertEqual(try storedComment().texts, ["Noisy here.", "Fixed.", "Checked."])
+
+        let session = try XCTUnwrap(try sessionIDs()[Self.storedSession])
+        let id = try XCTUnwrap(try storedComments().first?["id"] as? String)
+        try askTheProgram("POST", "api/sessions/\(session)/comments/\(id)", json: ["text": "Written outside."])
+        XCUIApplication(bundleIdentifier: "com.apple.finder").activate()  // written meanwhile, as by Claude
+        app.activate()
+        XCTAssertTrue(app.staticTexts["Written outside."].appears(), "read again as the app comes to the front")
+
+        app.buttons["Resolve"].click()
+        XCTAssertTrue(app.buttons["Reopen"].appears(), "resolved")
+        XCTAssertFalse(reply.exists, "no reply to a resolved comment")
+        stored = try storedComment()
+        XCTAssertTrue(stored.resolved)
+        XCTAssertLessThan(try XCTUnwrap(yellowOfTheLanes(at: inThePart)), tinted - 0.1, "no longer tinted")
+        app.buttons["Reopen"].click()
+        XCTAssertTrue(reply.appears(), "open again")
+        XCTAssertFalse(try storedComment().resolved)
+        XCTAssertEqual(try XCTUnwrap(yellowOfTheLanes(at: inThePart)), tinted, accuracy: 0.02, "tinted again")
+
+        app.buttons["Delete Reply"].firstMatch.click()
+        XCTAssertTrue(app.staticTexts["Delete Reply?"].appears(), "asked again")
+        app.buttons["Cancel"].click()
+        XCTAssertTrue(app.staticTexts["Delete Reply?"].vanishes())
+        XCTAssertEqual(try storedComment().texts.count, 4, "nothing deleted")
+        app.buttons["Delete Reply"].firstMatch.click()
+        app.buttons["Delete"].click()
+        XCTAssertNotNil(
+            eventually { try? storedComment().texts == ["Noisy here.", "Checked.", "Written outside."] ? true : nil },
+            "a reply deleted alone")
+        app.buttons["Delete Comment"].click()
+        XCTAssertTrue(app.staticTexts["Delete Comment?"].appears(), "asked again")
+        app.buttons["Delete"].click()
+        XCTAssertTrue(app.staticTexts["No Comments"].appears(), "deleted with its replies")
+        XCTAssertTrue(try storedComments().isEmpty)
+        XCTAssertEqual(picker.frame.minY, overALog, "the picker where it stood, not fallen to the middle")
     }
 
     // MARK: Helpers
@@ -208,14 +305,54 @@ final class BrowsingTests: WindowTests {
         app.buttons["Pause"].click()
     }
 
-    /// A part of the timeline marked with Shift and a drag from ``from``: the sheet of it.
-    private func markPart(from: XCUICoordinate) -> XCUIElement {
-        XCUIElement.perform(withKeyModifiers: .shift) {
-            from.click(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 150, dy: 0)))
+    /// A part of the timeline marked with a drag from ``from``, ``down`` points down too, with
+    /// ``keys`` held: the sheet of it.
+    private func markPart(from: XCUICoordinate, holding keys: XCUIElement.KeyModifierFlags, down: CGFloat = 0)
+        -> XCUIElement
+    {
+        XCUIElement.perform(withKeyModifiers: keys) {
+            from.click(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 150, dy: down)))
         }
         let sheet = app.sheets.firstMatch
-        XCTAssertTrue(sheet.buttons["Close"].appears(), "the sheet of the part marked")
+        XCTAssertTrue(sheet.buttons["Cancel"].appears(), "the sheet of the part marked")
         return sheet
+    }
+
+    /// How yellow the lanes are at ``point`` of the screen with the inspector hidden, as wide as
+    /// when the part was marked there; the inspector shown again after.
+    private func yellowOfTheLanes(at point: CGPoint) -> CGFloat? {
+        app.toolbars.buttons["Hide Inspector"].click()
+        XCTAssertTrue(app.radioButtons["Comments"].vanishes())
+        sleep(1)  // the lanes widened back
+        let yellow = yellow(at: point)
+        app.toolbars.buttons["Show Inspector"].click()
+        XCTAssertTrue(app.radioButtons["Comments"].appears())
+        return yellow
+    }
+
+    /// How yellow the window is at ``point`` of the screen, as it is seen there now: how far its
+    /// red and green are above its blue (a yellow tint lightens a dark blue too).
+    private func yellow(at point: CGPoint) -> CGFloat? {
+        let window = app.windows.firstMatch
+        let frame = window.frame
+        guard let tiff = window.screenshot().image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff)
+        else { return nil }
+        let scale = CGFloat(bitmap.pixelsWide) / frame.width  // pixels to a point
+        let x = Int((point.x - frame.minX) * scale)
+        let y = Int((point.y - frame.minY) * scale)
+        guard let colour = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return nil }
+        return (colour.redComponent + colour.greenComponent) / 2 - colour.blueComponent
+    }
+
+    /// The one comment the program keeps on the stored session: the texts of its entries, the ids
+    /// of its tracks, and whether it is resolved.
+    private func storedComment() throws -> (texts: [String], tracks: [String], resolved: Bool) {
+        let comment = try XCTUnwrap(try storedComments().first, "a comment kept")
+        let entries = comment["entries"] as? [[String: Any]] ?? []
+        return (
+            entries.compactMap { $0["text"] as? String }, comment["tracks"] as? [String] ?? [],
+            comment["resolved"] as? Bool ?? false
+        )
     }
 
     /// That the inspector shows the newest lines of its log, the oldest out of view above.

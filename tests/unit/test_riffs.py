@@ -20,6 +20,7 @@ from adamus.riffs import (
     MASKED_DB,
     RANGE_DB,
     REPEATS,
+    SAME_CHORD,
     THIN_DB,
     UNHEARD_DB,
     UNPLAYABLE,
@@ -28,7 +29,15 @@ from adamus.riffs import (
 )
 from adamus.song_analysis import rest_of
 from adamus.stems import BEAT
-from tests.support.bar_songs import BED, LOUD_DB, SECOND, TWO_RIFFS, told, with_second
+from tests.support.bar_songs import (
+    BED,
+    LOUD_DB,
+    PITCH_CLASSES,
+    SECOND,
+    TWO_RIFFS,
+    told,
+    with_second,
+)
 
 BEATS = 32
 
@@ -61,6 +70,11 @@ def test_the_bars_move_where_more_than_grid_change_downbeats_agree_on_it_and_not
     assert regular_places(count, fewer).tolist() == [beat % BAR_BEATS for beat in range(count)]
 
 
+def test_the_first_downbeat_alone_places_the_bars():
+    count = 2 * BAR_BEATS
+    assert regular_places(count, [0]).tolist() == [beat % BAR_BEATS for beat in range(count)]
+
+
 def test_the_beats_before_the_first_downbeat_are_a_bar_of_their_own_and_the_music_begins_after():
     """The riff from the song's first beat, its first downbeat two beats in: those two beats are a
     run of their own, likened to no bar, and the music begins at the first whole bar."""
@@ -77,6 +91,29 @@ def test_bars_sound_alike_against_how_unlike_two_bars_of_the_song_usually_are():
     assert found.distance(2, 4) == 0.0 and found.distance(2, 3) == pytest.approx(1.0)
     assert found.tail_distance(3, 9) == 0.0 and found.tail_distance(3, 10) == pytest.approx(1.0)
     assert found.same_chord(2, 8) and not found.same_chord(2, 3)
+
+
+def test_each_bar_ends_where_the_next_begins_the_last_at_the_end_of_the_song():
+    found = riffs(TWO_RIFFS)  # no two bars side by side alike
+    bars = len(found.bar_start)
+    assert [found.tail_distance(k, k + 1) for k in range(bars - 1)] == pytest.approx(
+        [1.0] * (bars - 1)
+    )
+
+
+def test_two_triads_sharing_two_notes_are_not_the_same_chord_however_loud():
+    """C major against A minor, cosine distance 1/3: SAME_CHORD is half that; C major played
+    louder is C major still."""
+    c_major, a_minor = np.zeros(PITCH_CLASSES), np.zeros(PITCH_CLASSES)
+    c_major[[0, 4, 7]], a_minor[[9, 0, 4]] = 1.0, 1.0
+    apart = 1 - c_major @ a_minor / (np.linalg.norm(c_major) * np.linalg.norm(a_minor))
+    assert apart == pytest.approx(2 * SAME_CHORD)
+    song = told(TWO_RIFFS)
+    harmony = np.array(song.harmony)
+    for bar, chord in ((2, 3 * c_major), (3, 3 * a_minor), (4, c_major)):
+        harmony[:, bar * BAR_BEATS : (bar + 1) * BAR_BEATS] = chord[:, None]
+    found = Riffs(replace(song, harmony=harmony.tolist()))
+    assert found.same_chord(2, 4) and not found.same_chord(2, 3)
 
 
 def test_a_bar_goes_on_the_riff_where_it_is_like_one_a_period_before_it():
@@ -105,12 +142,12 @@ def test_a_run_more_than_thin_db_under_the_median_bar_is_not_rested_on():
 
 
 def test_bars_where_no_stem_of_the_rest_is_heard_are_not_rested_on():
-    """The bed not heard over bars 4 and 5 (8 to 12 s): the riff of A B is no riff to rest on,
-    however loud its power tells it is."""
+    """The bed not heard over bar 4, from its start to its end (8 to 10 s): the riff of A B is
+    no riff to rest on, however loud its power tells it is."""
     song = told(TWO_RIFFS)
-    found = Riffs(replace(song, unheard={BED: [[8.0, 12.0]]}))
+    found = Riffs(replace(song, unheard={BED: [[8.0, 10.0]]}))
     assert found.runs[3] == (3, 10) and not found.restable[3] and found.restable[5]
-    in_part = replace(song, unheard={BED: [[8.1, 11.9]]})  # heard in part of each bar
+    in_part = replace(song, unheard={BED: [[8.1, 9.9]]})  # heard in part of the bar
     assert Riffs(in_part).restable[3]
 
 
@@ -128,6 +165,28 @@ def test_a_riff_comes_round_after_as_many_bars_as_its_chords_do():
     assert four.periods[2] == 4
     never = riffs("IJ" + "A" * 8 + "KLMNOPQR", "IJ" + "ABCDEFGH" + "KLMNOPQR")
     assert never.runs[2] == (2, 10) and never.periods[2] is None
+
+
+def test_a_riff_comes_round_after_eight_bars_where_half_of_eight_bars_more_are_compared():
+    """Beat It's riff X Y X Y W Y X Y, then its first half again: 8, as all four bars have the
+    chords of the bar eight before; with three bars after the eight, too few to tell: 2."""
+    riff = "ABABCBAB"
+    found = riffs("IJ" + "A" * 12 + "KLMNOPQR", "IJ" + riff + riff[:4] + "KLMNOPQR")
+    assert found.runs[2] == (2, 14) and found.periods[2] == 8
+    found = riffs("IJ" + "A" * 11 + "KLMNOPQR", "IJ" + riff + riff[:3] + "KLMNOPQR")
+    assert found.runs[2] == (2, 13) and found.periods[2] == 2
+
+
+def test_a_riff_whose_chords_come_round_in_repeats_of_its_bars_comes_round():
+    """A B A B A B A B, then C D: six of eight bars have the chords of the bar two before."""
+    assert 6 / 8 == REPEATS
+    found = riffs("IJ" + "A" * 10 + "KLMNOPQR", "IJ" + "ABABABABCD" + "KLMNOPQR")
+    assert found.runs[2] == (2, 12) and found.periods[2] == 2
+
+
+def test_a_riff_of_two_bars_alike_comes_round_after_one():
+    found = riffs("IJ" + "AA" + "KL" + "B" * 8 + "MNOP")
+    assert found.runs[2] == (2, 4) and found.periods[2] == 1
 
 
 def test_a_riff_ending_on_a_turnaround_still_comes_round():

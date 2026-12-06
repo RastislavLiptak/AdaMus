@@ -26,12 +26,22 @@ enum TickSpacing {
 
 }
 
-/// A part of the session, marked to see its data: from one time to a later one.
-struct MarkedPart: Identifiable, Equatable {
+/// A part of the session, marked to comment on it or to say where its data lies: from one
+/// time to a later one, over some tracks.
+struct MarkedPart: Identifiable, Hashable {
     let startS: Double
     let endS: Double
+    /// The ids of the tracks marked; nil: every track.
+    var tracks: [String]? = nil
 
-    var id: [Double] { [startS, endS] }
+    var id: Self { self }
+
+    /// From when to when it lies, as the timeline writes times, and how long it is.
+    var span: String {
+        let length = (endS - startS).formatted(.number.precision(.fractionLength(1)))
+        let (start, end) = (ValueFormatting.clock(startS, tenths: true), ValueFormatting.clock(endS, tenths: true))
+        return "\(start) – \(end) (\(length) s)"
+    }
 }
 
 @MainActor @Observable
@@ -66,9 +76,10 @@ final class TimelineModel {
     /// Why the sound cannot be played, once the player has found it cannot.
     private(set) var playbackProblem: String?
 
-    /// The part the operator marks with Shift and a drag, while it is marked and asked about.
+    /// The part the operator marks with a drag (with Shift over every track, with Option over
+    /// the tracks it crosses), while it is marked and asked about.
     private(set) var marked: MarkedPart?
-    /// The part marked, once the drag has ended: the sheet of its data is open.
+    /// The part marked, once the drag has ended: the sheet about it is open.
     var asked: MarkedPart?
 
     private var player: AVPlayer?
@@ -104,6 +115,16 @@ final class TimelineModel {
     var pointsPerSecond: Double { plotWidth > 0 ? plotWidth / visibleSeconds : 0 }
     var scale: TimeScale { TimeScale(leading: scrollX, pointsPerSecond: pointsPerSecond) }
     var canPlay: Bool { soundURL != nil }
+
+    /// The titles of the tracks of the ids ``tracks``, in their order on the timeline, then the
+    /// ids no track has (written into the comments by hand), as they are; every track: nil.
+    func titles(of tracks: [String]?) -> String {
+        guard let tracks else { return "All Tracks" }
+        let all = timeline.groups.flatMap(\.tracks)
+        let unknown = tracks.filter { id in !all.contains { $0.id == id } }
+        return (all.filter { tracks.contains($0.id) }.map(\.title) + unknown)
+            .formatted(.list(type: .and, width: .narrow))
+    }
 
     /// Read the samples of every signal and of the sound, and build their pyramids, away from
     /// the main thread.
@@ -211,19 +232,22 @@ final class TimelineModel {
 
     // MARK: A part marked
 
-    /// Mark the part between two places across the lanes of the whole session, as a drag with
-    /// Shift goes, either way; as far as the session reaches.
-    func mark(fromLanesX start: Double, toLanesX end: Double) {
+    /// Mark the part between two places across the lanes of the whole session, as a drag goes,
+    /// either way, over ``tracks`` (nil: every track); as far as the session reaches.
+    func mark(fromLanesX start: Double, toLanesX end: Double, tracks: [String]? = nil) {
         guard pointsPerSecond > 0 else { return }
         let times = [start, end].sorted().map {
             min(max(timeline.startS, timeline.startS + $0 / pointsPerSecond), timeline.endS)
         }
-        marked = MarkedPart(startS: times[0], endS: times[1])
+        marked = MarkedPart(startS: times[0], endS: times[1], tracks: tracks)
     }
 
-    /// The drag has ended: a part as wide as can be seen is asked about; a click marks nothing.
+    /// The drag has ended: a part as wide as can be seen, over some track, is asked about; a
+    /// click marks nothing.
     func endMarking() {
-        if let marked, (marked.endS - marked.startS) * pointsPerSecond >= Metrics.leastMarked {
+        if let marked, (marked.endS - marked.startS) * pointsPerSecond >= Metrics.leastMarked,
+            marked.tracks?.isEmpty != true
+        {
             asked = marked
         } else {
             marked = nil

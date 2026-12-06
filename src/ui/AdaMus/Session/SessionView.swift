@@ -1,9 +1,10 @@
 // The detail of a session: its name in place of the title of the window, renamed where it
 // stands (when, how long and on what it ran are first on its overview), its overview, timeline
 // or details switched by a segmented control in the toolbar (HIG "Segmented controls": to
-// switch views in a toolbar); beside the timeline, its logs in the inspector. The toolbar also
-// deletes the session, after the same question as the sidebar asks. A part once shown stays
-// built and is only hidden: on a recorded session, that took a third off the work of a switch.
+// switch views in a toolbar); beside the timeline, its logs and the comments on its parts in the
+// inspector. The toolbar also deletes the session, after the same question as the sidebar asks.
+// A part once shown stays built and is only hidden: on a recorded session, that took a third off
+// the work of a switch.
 import SwiftUI
 
 struct SessionView: View {
@@ -13,6 +14,8 @@ struct SessionView: View {
     let rename: (String) async -> Bool
     /// Asks whether to delete the session.
     let askToDelete: () -> Void
+    @State private var inspected: TimelineInspector.Page = .log(0)
+    @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
         ZStack {
@@ -23,10 +26,14 @@ struct SessionView: View {
         }
         .inspector(isPresented: inspectorShown) {
             if let timeline = session.timeline {
-                ConsolesInspector(timeline: timeline)
+                TimelineInspector(timeline: timeline, comments: session.comments, shown: $inspected)
                     .inspectorColumnWidth(
                         min: Metrics.inspector.min, ideal: Metrics.inspector.ideal, max: Metrics.inspector.max)
             }
+        }
+        // Claude may have replied to the comments meanwhile, by writing into the folder of the session
+        .onChange(of: appearsActive) { _, active in
+            if active { Task { await session.comments.load() } }
         }
         .navigationTitle(session.summary.name)  // of the window still, as the Window menu lists it
         .toolbar(removing: .title)
@@ -52,7 +59,7 @@ struct SessionView: View {
         }
     }
 
-    /// The logs beside the timeline only.
+    /// The inspector beside the timeline only.
     private var inspectorShown: Binding<Bool> {
         Binding(get: { showsInspector && session.part == .timeline }, set: { showsInspector = $0 })
     }
@@ -70,12 +77,17 @@ struct SessionView: View {
             ofTheDashboard { DetailsView(dashboard: $0) }
         case .timeline:
             if let timeline = session.timeline, session.timelineProblem == nil {
-                TimelineView(model: timeline, electrodes: session.electrodes)
+                TimelineView(model: timeline, comments: session.comments, electrodes: session.electrodes)
                     .sheet(item: Binding(get: { timeline.asked }, set: { if $0 == nil { timeline.forgetMarked() } })) {
                         part in
-                        MarkedPartSheet(part: part, session: session.summary.name) {
-                            [api = session.api, id = session.summary.id] in
-                            try await api.excerpt(of: id, from: part.startS, to: part.endS).text
+                        MarkedPartSheet(
+                            part: part, session: session.summary.name, tracks: timeline.titles(of: part.tracks)
+                        ) { [api = session.api, id = session.summary.id] in
+                            try await api.excerpt(of: id, from: part.startS, to: part.endS, tracks: part.tracks).text
+                        } comment: { [comments = session.comments] text in
+                            try await comments.add(text, on: part)
+                            inspected = .comments  // where it is now, among the others
+                            showsInspector = true
                         }
                     }
             } else if let problem = session.timelineProblem {

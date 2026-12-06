@@ -30,6 +30,7 @@ from adamus.song_analysis import (
     k_weighted,
     levels,
     log_mel,
+    power_of,
     present_in,
     register_of,
     rest_of,
@@ -42,10 +43,10 @@ TOLERANCE_S = 0.05  # how far a found beat or edge may lie from where it is
 
 
 def test_the_downbeats_are_the_beats_a_bar_begins_on_within_half_a_beat():
-    """One on a beat, one on the same beat again, one late by less than half a beat, one past the
-    beats, further than half a beat from any."""
+    """One on a beat, one on the same beat again, one exactly between two beats, one late by
+    less than half a beat, one past the beats, further than half a beat from any."""
     beats = np.arange(0.0, 6.0, 0.5)
-    assert downbeats_among(beats, np.array([1.0, 1.1, 3.2, 9.0])) == [2, 6]
+    assert downbeats_among(beats, np.array([1.0, 1.1, 2.25, 3.2, 9.0])) == [2, 6]
 
 
 def test_a_beat_is_the_summary_of_its_frames_from_where_it_begins_to_where_the_next_does():
@@ -167,6 +168,11 @@ def test_between_words_under_the_reverb_the_vocals_stop_though_they_do_not_pause
     song = analysed_song(clicks(8) + mono(8, (0, 8)), vocals)
     assert not [pause for pause in song.pauses if 2.5 < pause[0] < 3.5]
     assert np.allclose([gap for gap in song.gaps if 2.5 < gap[0] < 3.5], [[3.0, 3.4]], atol=0.06)
+
+
+def test_a_power_in_decibels_is_ten_times_its_order_of_magnitude():
+    assert power_of(np.array([0.0, 10.0, -20.0])) == pytest.approx([1.0, 10.0, 0.01])
+    assert decibels(power_of(np.array([-35.0, 3.0]))) == pytest.approx([-35.0, 3.0])
 
 
 def test_the_level_of_each_whole_stretch_is_its_power_in_decibels():
@@ -433,11 +439,12 @@ def test_the_bed_alone_plays_at_rest_however_it_comes_and_goes():
 def test_the_rest_falls_silent_only_where_no_stem_of_its_bed_is_heard():
     """The bass and the piano, the bed, each silent now and then; the guitar, heard in half of
     the song, not of it: the rest is silent where both of them are, whatever the guitar does,
-    and nowhere beyond the song."""
+    nowhere beyond the song, and not where one falls silent as the other comes in (13 s)."""
     beats = [float(t) for t in range(22)]
     low = {"drums": 3000.0, "bass": 100.0, "piano": 800.0, "guitar": 1500.0}
     unheard = {"drums": [], "bass": [[0.0, 1.5], [5.0, 8.0], [12.0, 13.0], [20.0, 25.0]],
-               "piano": [[0.0, 2.0], [6.0, 7.0], [7.5, 9.0], [15.0, 16.0], [19.0, 25.0]],
+               "piano": [[0.0, 2.0], [6.0, 7.0], [7.5, 9.0], [13.0, 14.0], [15.0, 16.0],
+                         [19.0, 25.0]],
                "guitar": [[1.0, 11.0]]}  # fmt: skip
     song = told(beats, unheard, low, powers(beats, unheard, dict.fromkeys(low, 1.0)))
     assert list(rest_of(song)) == ["bass", "piano"]

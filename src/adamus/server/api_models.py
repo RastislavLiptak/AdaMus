@@ -6,7 +6,7 @@ The app (src/ui) has the same models in Swift; its tests decode what the real pr
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 # --- The list of sessions -------------------------------------------------------
 
@@ -214,9 +214,70 @@ class HeadModel(BaseModel):
 
 
 class Excerpt(BaseModel):
-    """A part of the timeline, cut out of the data of the session (excerpt)."""
+    """A part of the timeline: the session and where the part lies in its files (excerpt)."""
 
     text: str  # JSON, indented to be read
+
+
+# A time of a comment: a number, so that what is written by hand into comments.json stays JSON.
+Moment = Annotated[float, Field(allow_inf_nan=False)]
+
+
+class CommentEntry(BaseModel):
+    """What one person wrote on a comment: the first entry is the comment, the rest replies.
+    A field it does not know (written into comments.json by hand) is kept."""
+
+    model_config = ConfigDict(extra="allow")
+    id: str
+    author: str
+    written: str  # when: local time with its offset from UTC (ISO 8601)
+    text: str
+
+
+# The ids of the tracks a part is over, at least one; None: every track.
+Tracks = Annotated[list[str] | None, Field(min_length=1)]
+
+
+class Comment(BaseModel):
+    """A comment on a part of the timeline, from one time to a later one, over the tracks of
+    the ids ``tracks`` (None: every track), and the replies to it; resolved, it needs nothing
+    more. A field it does not know (written into comments.json by hand) is kept."""
+
+    model_config = ConfigDict(extra="allow")
+    id: str
+    start_s: Moment
+    end_s: Moment
+    tracks: Tracks = None
+    resolved: bool = False
+    entries: list[CommentEntry] = Field(min_length=1)
+
+
+# What someone writes on a comment: without the spaces around it, and never nothing.
+Writing = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+BACKWARDS = "the part ends before it begins"  # of a new comment, refused
+
+
+class NewComment(BaseModel):
+    start_s: Moment
+    end_s: Moment
+    tracks: Tracks = None
+    text: Writing
+
+    @model_validator(mode="after")
+    def forwards(self) -> "NewComment":
+        if self.end_s <= self.start_s:
+            raise ValueError(BACKWARDS)
+        return self
+
+
+class CommentText(BaseModel):
+    text: Writing  # of a reply
+
+
+class CommentResolved(BaseModel):
+    resolved: bool  # false: open again
 
 
 # --- The overview: its main results ------------------------------------------------

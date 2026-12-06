@@ -25,7 +25,7 @@ enum Metrics {
     // the sheet where a song is added, then named, or changed: its cover, title and artist, each on
     // a row of its own
     static let songSheet: CGFloat = 400
-    static let markedPartSheet = CGSize(width: 640, height: 560)
+    static let markedPartSheet = CGSize(width: 420, height: 330)
     static let checklistWidth: CGFloat = 560
     static let lastWords = CGSize(width: 640, height: 240)  // what a program that ended printed
     static let cornerRadius: CGFloat = 8  // of a box of text
@@ -67,7 +67,9 @@ enum Metrics {
     static let tick: CGFloat = 6  // of the ruler
     static let tickLabel = CGVector(dx: 3, dy: -2)  // from the tick, and from the middle
     static let playhead: CGFloat = 2
-    static let leastMarked: CGFloat = 4  // the narrowest part a drag with Shift marks
+    static let leastMarked: CGFloat = 4  // the narrowest part a drag with Shift or Option marks
+    static let commentShade = 0.25  // how strongly a comment tints the lanes it is about
+    static let commentLines = 3...8  // a comment being written, before it scrolls
     static let hairline: CGFloat = 1
 
     /// The rows of the timeline, each as high whatever else is shown or folded.

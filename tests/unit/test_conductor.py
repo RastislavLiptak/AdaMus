@@ -15,7 +15,7 @@ import pytest
 
 from adamus import constants as c
 from adamus.realtime.conductor import HOLD_S, LOOSE_DB, SEAM_DB, SEAM_DISTANCE, SETTLE_S, Conductor
-from adamus.riffs import BAR_BEATS, CHANGE_DB, SAME_RIFF, THIN_DB, Riffs
+from adamus.riffs import BAR_BEATS, CHANGE_DB, LONG_RUN, SAME_RIFF, THIN_DB, Riffs
 from tests.support.bar_songs import BEAT_S, BED, LOUD_DB, QUIET_DB, TWO_RIFFS, told
 
 BAR_S = BAR_BEATS * BEAT_S
@@ -60,7 +60,9 @@ def test_in_focus_the_song_plays_on_and_after_its_last_beat_again_where_the_musi
 
 
 def test_at_rest_too_the_song_goes_on_after_its_last_beat_where_the_music_began():
-    assert played(TWO_RIFFS, seconds=2 * BAR_S, bar=18) == [18, 19, 3]
+    """And holds the riff it begins again in, as any other."""
+    bars = played(TWO_RIFFS, seconds=14 * BAR_S, bar=18)
+    assert bars == [18, 19, *range(3, 10), *range(4, 10)]
 
 
 def test_at_rest_a_riff_is_held_going_back_by_whole_periods_as_far_as_it_repeats():
@@ -70,18 +72,48 @@ def test_at_rest_a_riff_is_held_going_back_by_whole_periods_as_far_as_it_repeats
     assert "".join(TWO_RIFFS[bar] for bar in bars) == "BABABAB" + "ABABAB"
 
 
+def test_rest_holds_its_riff_as_soon_as_settle_s_is_over():
+    """From bar 7, SETTLE_S over at the end of the riff of A B: back there."""
+    assert 3 * BAR_S == SETTLE_S
+    assert played(TWO_RIFFS, seconds=4 * BAR_S, bar=7) == [7, 8, 9, 4, 5]
+
+
 def test_rest_plays_on_as_the_song_goes_for_settle_s_then_holds_where_it_is():
     """From bar 8, into the riff of C D at bar 10, SETTLE_S not over: held there."""
     assert 2 * BAR_S < SETTLE_S
     assert played(TWO_RIFFS, seconds=11 * BAR_S, bar=8) == [*range(8, 18), 12, 13]
 
 
-def test_after_hold_s_rest_goes_on_into_the_next_riff_as_the_song_goes_and_holds_it():
+@pytest.mark.parametrize("under_db", [0.0, 20.0])
+def test_after_hold_s_rest_goes_on_into_the_next_riff_as_the_song_goes_and_holds_it(under_db):
     """Back at the end of the riff of A B after seven bars, as HOLD_S is not over; after
-    thirteen, on into the riff of C D, through its first bar, then held: no riff comes after it."""
+    thirteen, on into the riff of C D, through its first bar, then held: no riff comes after it.
+    So however loud the song is."""
     assert 7 * BAR_S < HOLD_S <= 13 * BAR_S
-    bars = played(TWO_RIFFS, seconds=30 * BAR_S)
+    bars = played(TWO_RIFFS, levels=[-under_db] * len(TWO_RIFFS), seconds=30 * BAR_S)
     assert bars == [*range(3, 10), *range(4, 10), *range(10, 18), *range(12, 18), *range(12, 16)]
+
+
+def test_after_hold_s_rest_goes_on_into_a_riff_it_holds_by_its_loop_alone():
+    """The last bar of the riff of C D louder by more than LOOSE_DB: no seam at its end, but its
+    loop holds it."""
+    levels = [0.0] * 17 + [LOOSE_DB + 1] + [0.0] * 2
+    bars = played(TWO_RIFFS, levels=levels, seconds=30 * BAR_S)
+    assert bars == [*range(3, 10), *range(4, 10), *range(10, 17), *range(11, 17), *range(11, 16)]
+
+
+def test_a_riff_from_the_songs_first_bar_is_held_back_to_that_bar():
+    """No part before it whose decay would sound there."""
+    bars = played("A" * 8 + "KLMN", "AB" * 4 + "KLMN", seconds=20 * BAR_S)
+    assert bars == [*range(8), *range(8), *range(5)]
+
+
+def test_after_hold_s_rest_goes_on_into_a_riff_of_long_run_bars():
+    """The riff of C D four bars long, from its first D."""
+    word = "IJ" + "AB" * 4 + "CD" * 2 + "C" + "EF"
+    assert Riffs(told(word)).runs[5] == (11, 11 + LONG_RUN)
+    bars = played(word, seconds=24 * BAR_S)
+    assert bars == [*range(3, 10), *range(4, 10), *range(10, 15), *range(11, 15), *range(11, 14)]
 
 
 def test_rest_finishes_a_riff_whose_last_bar_is_past_its_loop_where_hold_s_is_over_after_it():
@@ -117,10 +149,12 @@ def test_rest_never_goes_on_into_a_thin_part_even_within_settle_s():
     assert played(*THIN, seconds=3 * BAR_S, bar=8) == [8, 9, 4, 5]
 
 
-def test_after_hold_s_rest_goes_over_a_thin_part_into_the_next_riff_as_loud():
+@pytest.mark.parametrize("under_db", [0.0, 20.0])
+def test_after_hold_s_rest_goes_over_a_thin_part_into_the_next_riff_as_loud(under_db):
     """Back before the thin part the first time, over it the second: an even number of bars, to
-    the first bar of the riff after it."""
-    bars = played(*THIN, seconds=20 * BAR_S)
+    the first bar of the riff after it; so however loud the song is."""
+    word, chords, levels = THIN
+    bars = played(word, chords, [level - under_db for level in levels], seconds=20 * BAR_S)
     assert bars == [*range(3, 10), *range(4, 10), *range(14, 21), 15]
 
 
@@ -130,19 +164,21 @@ def test_rest_goes_over_a_thin_part_only_by_an_even_number_of_bars():
     assert set(played("IJ" + "AB" * 4 + "XY" + "CD" * 4 + "EF", levels=levels)) == set(range(3, 10))
 
 
+@pytest.mark.parametrize(("under_db", "cut"), [(0.0, 0), (20.0, 0), (0.0, 1)])
 @pytest.mark.parametrize(
     ("song", "stand_in", "turn"), [(ONE_SOUND, 4, "AB"), (FOUR, 6, "ABCB")], ids=["two", "four"]
 )
 def test_a_loop_onto_its_riffs_first_bar_lands_whole_periods_later_and_goes_on_into_its_second(
-    song, stand_in, turn
+    song, stand_in, turn, under_db, cut
 ):
     """Bar 2, the riff's first, follows the part before it: rest plays it once, then lands on the
     bar whole periods after it, and after that bar goes on into bar 3, the riff's chords coming
-    round as they do."""
-    word, chords, levels = song
-    bars = played(word, chords, levels, seconds=17 * BAR_S)
+    round as they do; so however loud the song is, and with one bar before the riff (``cut``)."""
+    word, chords, levels = (part[cut:] for part in (*song[:2], song[2] or [0.0] * len(song[0])))
+    levels = [level - under_db for level in levels]
+    bars = [bar + cut for bar in played(word, chords, levels, seconds=17 * BAR_S)]
     assert bars == [*range(2, 10), stand_in, *range(3, 10), stand_in, 3]
-    assert "".join(chords[bar] for bar in bars) == (turn * len(bars))[: len(bars)]
+    assert "".join(chords[bar - cut] for bar in bars) == (turn * len(bars))[: len(bars)]
 
 
 def test_a_switch_clears_what_rest_counted_and_focus_goes_on_where_the_music_is():

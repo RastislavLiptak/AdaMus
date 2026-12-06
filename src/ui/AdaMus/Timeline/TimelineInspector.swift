@@ -1,33 +1,51 @@
-// The logs of the session in the inspector beside the timeline, one at a time, in columns: when
-// a line came, who wrote it and what it says, a warning or an error marked. A log shows the lines
-// that came by the playhead, so that it fills as the session is played back, as a terminal
-// does: it opens at its newest line and stays with the newest while it is scrolled to the end;
-// scrolled up, even a little, it stays where it is. A line is copied from its menu, which does
-// not touch the playback (its text is not selectable: the menu of selectable text would stand
-// in for it). A Table cannot follow: it tells nothing of where it is scrolled, and takes no
-// scroll anchor.
+// The inspector beside the timeline: the logs of the session, or the comments on its parts
+// (CommentsList), one at a time. A log is in columns: when a line came, who wrote it and what it
+// says, a warning or an error marked. A log shows the lines that came by the playhead, so that it
+// fills as the session is played back, as a terminal does: it opens at its newest line and stays
+// with the newest while it is scrolled to the end; scrolled up, even a little, it stays where it
+// is. A line is copied from its menu, which does not touch the playback (its text is not
+// selectable: the menu of selectable text would stand in for it). A Table cannot follow: it
+// tells nothing of where it is scrolled, and takes no scroll anchor.
 import AppKit
 import SwiftUI
 
-struct ConsolesInspector: View {
+struct TimelineInspector: View {
     let timeline: TimelineModel
-    @State private var shown = 0
+    let comments: CommentsModel
+    @Binding var shown: Page
+
+    /// What the inspector shows: a log, by its place among them, or the comments.
+    enum Page: Hashable {
+        case log(Int)
+        case comments
+    }
 
     var body: some View {
         let consoles = timeline.timeline.consoles
         VStack(spacing: 0) {
-            Picker("Log", selection: $shown) {
-                ForEach(Array(consoles.enumerated()), id: \.offset) { index, console in Text(console.title).tag(index) }
+            Picker("Inspector", selection: $shown) {
+                ForEach(Array(consoles.enumerated()), id: \.offset) { index, console in
+                    Text(console.title).tag(Page.log(index))
+                }
+                Text("Comments").tag(Page.comments)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .padding()
-            if consoles.indices.contains(shown) {
-                let lines = consoles[shown].lines
-                LogTable(lines: lines, heard: Self.heard(lines, by: timeline.playhead))
-                    .equatable()
-                    .id(shown)  // another log: opened anew, at its newest line
+            Group {
+                switch shown {
+                case .log(let index) where consoles.indices.contains(index):
+                    let lines = consoles[index].lines
+                    LogTable(lines: lines, heard: Self.heard(lines, by: timeline.playhead))
+                        .equatable()
+                        .id(index)  // another log: opened anew, at its newest line
+                case .log:
+                    EmptyView()
+                case .comments:
+                    CommentsList(comments: comments, timeline: timeline)
+                }
             }
+            .frame(maxHeight: .infinity)  // the picker at the top, whatever is under it
         }
     }
 
@@ -67,7 +85,7 @@ struct LogTable: View, Equatable {
     }
 
     var body: some View {
-        let rows = lines.prefix(heard).enumerated().map { ConsolesInspector.Line(id: $0.offset, line: $0.element) }
+        let rows = lines.prefix(heard).enumerated().map { TimelineInspector.Line(id: $0.offset, line: $0.element) }
         VStack(spacing: 0) {
             LogRow.header
             Divider()
@@ -87,7 +105,7 @@ struct LogTable: View, Equatable {
 
 /// A line of a log in its columns, and the names of the columns over them.
 struct LogRow: View {
-    let row: ConsolesInspector.Line
+    let row: TimelineInspector.Line
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Metrics.Spacing.small) {

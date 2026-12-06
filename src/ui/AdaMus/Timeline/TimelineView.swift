@@ -2,11 +2,14 @@
 // tracks in groups that fold away, each a name beside its lane of a fixed height; the lanes
 // scroll up and down, and sideways together in one scroll view, drawn in tiles that scrolling only
 // moves; the playhead runs across them. The toolbar zooms, and so does a pinch. A drag with
-// Shift marks a part of the session, cut out of its data (MarkedPartSheet).
+// Shift marks a part of the session over every track, with Option over the tracks it crosses (as
+// Option drags a rectangle across lines of text), to see where its data lies or to comment on it
+// (MarkedPartSheet); the comments not resolved yet are tinted over the lanes they are about.
 import SwiftUI
 
 struct TimelineView: View {
     let model: TimelineModel
+    let comments: CommentsModel
     /// The electrodes on the head: the name of an electrode's track opens where it is.
     let electrodes: ElectrodeSet?
     @State private var folded: Set<String> = []
@@ -25,14 +28,9 @@ struct TimelineView: View {
                 HStack(alignment: .top, spacing: 0) {
                     TrackNames(rows: rows, folded: $folded, electrodes: electrodes)
                         .frame(width: Metrics.trackNames)
-                    LaneScroller(model: model, rows: rows)
+                    LaneScroller(model: model, comments: comments, rows: rows)
                 }
             }
-        }
-        .overlay(alignment: .topLeading) {
-            MarkedPartView(model: model)
-                .padding(.leading, Metrics.trackNames)
-                .allowsHitTesting(false)
         }
         .overlay(alignment: .topLeading) {
             Playhead(model: model)
@@ -46,6 +44,7 @@ struct TimelineView: View {
 /// that a scroll (by the operator, a zoom, or the playhead turning a page) changes only it.
 struct LaneScroller: View {
     @Bindable var model: TimelineModel
+    let comments: CommentsModel
     let rows: [TimelineRow]
     @State private var pinchStart: Double?  // the seconds in view when the pinch began
 
@@ -57,13 +56,18 @@ struct LaneScroller: View {
                     pointsPerSecond: model.pointsPerSecond
                 )
                 .equatable()
+                .overlay(alignment: .topLeading) {
+                    Marks(model: model, comments: comments, rows: rows).allowsHitTesting(false)
+                }
                 .gesture(  // a click or a drag moves the playhead there, as on the ruler
                     DragGesture(minimumDistance: 0).onChanged { drag in model.seek(toLanesX: drag.location.x) }
                 )
-                .highPriorityGesture(  // with Shift held, a drag marks a part instead
-                    DragGesture(minimumDistance: 0).modifiers(.shift)
-                        .onChanged { drag in model.mark(fromLanesX: drag.startLocation.x, toLanesX: drag.location.x) }
-                        .onEnded { _ in model.endMarking() }
+                .highPriorityGesture(  // with Shift or Option held, a drag marks a part instead
+                    marking(.shift) { _ in nil }
+                        .exclusively(
+                            before: marking(.option) {
+                                TimelineRow.tracks(from: $0.startLocation.y, to: $0.location.y, in: rows)
+                            })
                 )
             }
         }
@@ -90,6 +94,15 @@ struct LaneScroller: View {
         )
         .frame(height: rows.reduce(0) { $0 + $1.height })
     }
+
+    /// A drag with ``key`` held that marks a part over the ``tracks`` it gives (nil: every track).
+    private func marking(_ key: EventModifiers, tracks: @escaping (DragGesture.Value) -> [String]?) -> some Gesture {
+        DragGesture(minimumDistance: 0).modifiers(key)
+            .onChanged { drag in
+                model.mark(fromLanesX: drag.startLocation.x, toLanesX: drag.location.x, tracks: tracks(drag))
+            }
+            .onEnded { _ in model.endMarking() }
+    }
 }
 
 /// A row of the timeline: the title of a group, or a track of an unfolded group, as high as the
@@ -102,6 +115,10 @@ struct TimelineRow: Identifiable, Equatable {
 
     let kind: Kind
     let height: CGFloat
+    /// The tracks the row stands for where a part is marked: its own; all of a folded group.
+    let tracks: [String]
+    /// Where it begins, down the lanes.
+    let top: CGFloat
 
     /// The same row, as a drawing depends on it: which it is, and how high.
     nonisolated static func == (one: TimelineRow, other: TimelineRow) -> Bool {
@@ -115,13 +132,31 @@ struct TimelineRow: Identifiable, Equatable {
         }
     }
 
-    /// Every group, and the tracks of those not folded, each as high as its kind of row is.
+    /// Every group, and the tracks of those not folded, each as high as its kind of row is, one
+    /// under another.
     static func rows(of groups: [TrackGroup], folded: Set<String>) -> [TimelineRow] {
-        let kinds: [Kind] = groups.flatMap { group in
-            [.group(group)]
-                + (folded.contains(group.title) ? [] : group.tracks.map { .track($0, colour: group.colour) })
+        let kinds = groups.flatMap { group -> [(Kind, [String])] in
+            let isFolded = folded.contains(group.title)
+            return [(.group(group), isFolded ? group.tracks.map(\.id) : [])]
+                + (isFolded ? [] : group.tracks).map { (.track($0, colour: group.colour), [$0.id]) }
         }
-        return kinds.map { TimelineRow(kind: $0, height: height(of: $0)) }
+        var top: CGFloat = 0
+        return kinds.map { kind, tracks in
+            let row = TimelineRow(kind: kind, height: height(of: kind), tracks: tracks, top: top)
+            top += row.height
+            return row
+        }
+    }
+
+    /// The tracks of the rows between two heights down the lanes, either way: those a drag crosses.
+    static func tracks(from one: CGFloat, to other: CGFloat, in rows: [TimelineRow]) -> [String] {
+        let (top, bottom) = (min(one, other), max(one, other))
+        return rows.filter { $0.top <= bottom && $0.top + $0.height > top }.flatMap(\.tracks)
+    }
+
+    /// Whether a part over ``tracks`` (nil: every track) lies over the row.
+    func isUnder(_ tracks: [String]?) -> Bool {
+        tracks?.contains(where: self.tracks.contains) ?? true
     }
 
     private static func height(of kind: Kind) -> CGFloat {
@@ -263,21 +298,35 @@ struct Playhead: View {
     }
 }
 
-/// The part marked, tinted across the ruler and every lane.
-struct MarkedPartView: View {
+/// The comments not resolved yet, each tinted over the lanes it is about, and the part being
+/// marked, over the lanes of the whole session: read here, so that a mark as it is dragged draws
+/// only this.
+struct Marks: View {
     let model: TimelineModel
+    let comments: CommentsModel
+    let rows: [TimelineRow]
 
     var body: some View {
-        if let part = model.marked, model.pointsPerSecond > 0 {
-            let start = max(0, model.scale.x(of: part.startS))
-            let end = min(model.plotWidth, model.scale.x(of: part.endS))
-            if end > start {
-                Rectangle()
-                    .fill(.tint.quaternary)
-                    .frame(width: end - start)
-                    .offset(x: start)
-                    .accessibilityHidden(true)
+        ZStack(alignment: .topLeading) {
+            ForEach(comments.open) { comment in
+                shade(comment.part, .yellow.opacity(Metrics.commentShade))
             }
+            if let part = model.marked {
+                shade(part, .tint.quaternary)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityHidden(true)
+    }
+
+    /// A part, tinted over each row of its tracks, as far as it is in view: a part of a whole
+    /// session drawn whole would be far wider than a view can draw.
+    private func shade(_ part: MarkedPart, _ style: some ShapeStyle) -> some View {
+        let lanes = TimeScale(leading: model.timeline.startS, pointsPerSecond: model.pointsPerSecond)
+        let start = max(lanes.x(of: part.startS), lanes.x(of: model.scrollX))
+        let end = min(lanes.x(of: part.endS), lanes.x(of: model.scrollX) + model.plotWidth)
+        return ForEach(rows.filter { $0.isUnder(part.tracks) }) { row in
+            Rectangle().fill(style).frame(width: max(0, end - start), height: row.height).offset(x: start, y: row.top)
         }
     }
 }

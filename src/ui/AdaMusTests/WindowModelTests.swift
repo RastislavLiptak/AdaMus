@@ -201,6 +201,22 @@ struct WorkspaceTests {
         #expect(workspace.problem == "A session runs." && !workspace.isInFront)  // said in an alert
         #expect(workspace.sessions.map(\.id) == ["b"])
     }
+
+    @Test func aCommentWhoseDeletionWaitsToBeConfirmedLiesOverTheWindow() async throws {
+        let program = StubProgram()
+        program.answer("GET api/sessions", page(1, ["a"]))
+        program.answer("GET api/sessions/a/comments", "[\(comment("c"))]")
+        let workspace = Workspace(api: program.api)
+        await workspace.load()
+        workspace.selection = "a"
+        let session = try #require(workspace.session)
+        defer { session.stop() }
+        await session.comments.load()
+        let first = try #require(session.comments.all.first)
+        #expect(workspace.isInFront)
+        session.comments.deleting = CommentsModel.Deletion(entry: first.entries[0], comment: first)
+        #expect(!workspace.isInFront, "no new session is asked for over its alert")
+    }
 }
 
 @MainActor
@@ -662,4 +678,121 @@ struct RunModelTests {
         await run.stop()
         #expect(run.stopping && program.made("POST api/run/stop").count == 2)
     }
+}
+
+/// A comment of ``id`` from ``start`` to ``end`` seconds, with entries of these ids.
+private func comment(
+    _ id: String, _ start: Double = 1, _ end: Double = 3, resolved: Bool = false, entries: [String] = ["asked"]
+) -> String {
+    let written = entries.map {
+        #"{"id": "\#($0)", "author": "Ada Lovelace", "written": "2026-12-05T19:30:00+01:00", "text": "Text \#($0)."}"#
+    }
+    return #"""
+        {"id": "\#(id)", "start_s": \#(start), "end_s": \#(end), "tracks": ["signal-AF7"], "resolved": \#(resolved),
+         "entries": [\#(written.joined(separator: ", "))]}
+        """#
+}
+
+@MainActor
+struct CommentsModelTests {
+    @Test func theCommentsAreReadWithWhoWroteEachEntryAndWhen() async throws {
+        let program = StubProgram()
+        program.answer("GET api/sessions/s/comments", "[\(comment("c", entries: ["asked", "answered"]))]")
+        let comments = CommentsModel(api: program.api, session: "s")
+        await comments.load()
+        let read = try #require(comments.all.first)
+        #expect(read.tracks == ["signal-AF7"] && read.entries.map(\.id) == ["asked", "answered"])
+        let date = try #require(read.entries[0].date)
+        #expect(date == Date(timeIntervalSince1970: 1_796_495_400))  // 18:30 UTC
+    }
+
+    @Test func aCommentAddedOnAPartIsSentAndShownAsTheOneAdded() async throws {
+        let program = StubProgram()
+        program.answer("GET api/sessions/s/comments", "[\(comment("old"))]")
+        program.answer("POST api/sessions/s/comments", "[\(comment("old")), \(comment("new", 2, 4.5))]")
+        let comments = CommentsModel(api: program.api, session: "s")
+        await comments.load()
+        try await comments.add("Noisy.", on: MarkedPart(startS: 2, endS: 4.5, tracks: ["signal-AF7"]))
+        #expect(comments.added == "new" && comments.all.map(\.id) == ["old", "new"])
+        let sent = try #require(program.made("POST api/sessions/s/comments").first?.body)
+        let body = try #require(try JSONSerialization.jsonObject(with: sent) as? [String: Any])
+        #expect(body["start_s"] as? Double == 2 && body["end_s"] as? Double == 4.5)
+        #expect(body["tracks"] as? [String] == ["signal-AF7"] && body["text"] as? String == "Noisy.")
+    }
+
+    @Test func aReplyAResolutionAndADeletionGoToTheirCommentAndShowWhatTheProgramAnswers() async throws {
+        let program = StubProgram()
+        program.answer("GET api/sessions/s/comments", "[\(comment("c"))]")
+        program.answer("POST api/sessions/s/comments/c", "[\(comment("c", entries: ["asked", "answered"]))]")
+        let resolvedComment = comment("c", resolved: true, entries: ["asked", "answered"])
+        program.answer("PATCH api/sessions/s/comments/c", "[\(resolvedComment)]")
+        program.answer("DELETE api/sessions/s/comments/c/asked", "[]")
+        let comments = CommentsModel(api: program.api, session: "s")
+        await comments.load()
+        let first = try #require(comments.all.first)
+        #expect(await comments.reply("Yes.", to: first))
+        #expect(comments.all.first?.entries.count == 2)
+        await comments.resolve(first, true)
+        #expect(comments.all.first?.resolved == true)
+        await comments.delete(CommentsModel.Deletion(entry: first.entries[0], comment: first))
+        #expect(comments.all.isEmpty && comments.problem == nil)
+        let sent = try #require(program.made("POST api/sessions/s/comments/c").first?.body)
+        #expect(try JSONSerialization.jsonObject(with: sent) as? [String: String] == ["text": "Yes."])
+        let resolved = try #require(program.made("PATCH api/sessions/s/comments/c").first?.body)
+        #expect(try JSONSerialization.jsonObject(with: resolved) as? [String: Bool] == ["resolved": true])
+        #expect(program.made("DELETE api/sessions/s/comments/c/asked").count == 1)
+    }
+
+    @Test func onlyTheCommentsNotResolvedAreOpen() async {
+        let program = StubProgram()
+        program.answer(
+            "GET api/sessions/s/comments", "[\(comment("a")), \(comment("b", resolved: true)), \(comment("c"))]")
+        let comments = CommentsModel(api: program.api, session: "s")
+        await comments.load()
+        #expect(comments.open.map(\.id) == ["a", "c"] && comments.all.count == 3)
+    }
+
+    @Test func aCommentTheProgramRefusesIsThrownForTheSheetAndTheCommentsStay() async {
+        let program = StubProgram()
+        program.answer("GET api/sessions/s/comments", "[\(comment("c"))]")
+        program.answer("POST api/sessions/s/comments", status: 422, #"{"detail": "The part ends before it begins."}"#)
+        let comments = CommentsModel(api: program.api, session: "s")
+        await comments.load()
+        await #expect(throws: APIError.self) { try await comments.add("Late.", on: MarkedPart(startS: 1, endS: 0)) }
+        #expect(comments.added == nil && comments.problem == nil && comments.all.map(\.id) == ["c"])
+    }
+
+    @Test func whatTheProgramRefusesOfAReplyIsSaidUntilTheCommentsNextChange() async throws {
+        let program = StubProgram()
+        program.answer("GET api/sessions/s/comments", "[\(comment("c"))]")
+        program.answer("POST api/sessions/s/comments/c", status: 404, #"{"detail": "no comment c"}"#)
+        let comments = CommentsModel(api: program.api, session: "s")
+        await comments.load()
+        #expect(!(await comments.reply("Yes.", to: try #require(comments.all.first))), "the field keeps it")
+        #expect(comments.problem == "no comment c" && comments.all.map(\.id) == ["c"])
+        await comments.load()
+        #expect(comments.problem == nil)
+    }
+
+    @Test func whatCouldNotBeReadIsNoLongerSaidOnceACommentIsAdded() async throws {
+        let program = StubProgram()
+        program.answer("GET api/sessions/s/comments", status: 422, #"{"detail": "comments.json cannot be read"}"#)
+        program.answer("POST api/sessions/s/comments", "[\(comment("c"))]")
+        let comments = CommentsModel(api: program.api, session: "s")
+        await comments.load()
+        #expect(comments.problem == "comments.json cannot be read")
+        try await comments.add("Noisy.", on: MarkedPart(startS: 1, endS: 3))
+        #expect(comments.problem == nil && comments.all.map(\.id) == ["c"])
+    }
+
+    @Test func onlyTheFirstEntryOfACommentIsTheComment() async throws {
+        let program = StubProgram()
+        program.answer("GET api/sessions/s/comments", "[\(comment("c", entries: ["asked", "answered"]))]")
+        let comments = CommentsModel(api: program.api, session: "s")
+        await comments.load()
+        let first = try #require(comments.all.first)
+        #expect(CommentsModel.Deletion(entry: first.entries[0], comment: first).isComment)
+        #expect(!CommentsModel.Deletion(entry: first.entries[1], comment: first).isComment)
+    }
+
 }

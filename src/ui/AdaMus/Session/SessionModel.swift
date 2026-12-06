@@ -40,14 +40,17 @@ final class SessionModel {
     private(set) var timelineProblem: String?
     /// The electrodes of the session on the head, once read; none where they cannot be.
     private(set) var electrodes: ElectrodeSet?
+    /// The comments on parts of its timeline.
+    let comments: CommentsModel
     private var loading: [Task<Void, Never>] = []
 
     init(api: APIClient, summary: SessionSummary) {
         self.api = api
         self.summary = summary
+        comments = CommentsModel(api: api, session: summary.id)
         loading = [
             Task { await self.readDashboard() }, Task { await self.readTimeline() },
-            Task { await self.readElectrodes() },
+            Task { await self.readElectrodes() }, Task { await self.comments.load() },
         ]
     }
 

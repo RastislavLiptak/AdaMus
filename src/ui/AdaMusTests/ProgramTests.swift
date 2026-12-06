@@ -100,8 +100,32 @@ struct RealProgramTests {
         let excerpt = try await api.excerpt(of: played.id, from: 10, to: 20)
         let data = try #require(try JSONSerialization.jsonObject(with: Data(excerpt.text.utf8)) as? [String: Any])
         #expect((data["session"] as? [String: Any])?["name"] as? String == "morning_focus")
-        #expect((data["part"] as? [String: Any])?["start_shown"] as? String == "0:10.0")
+        #expect((data["part"] as? [String: Any])?["from_s"] as? Double == 10)
         await #expect(throws: APIError.self) { try await api.excerpt(of: played.id, from: 20, to: 10) }
+        let some = try await api.excerpt(of: played.id, from: 10, to: 20, tracks: ["signal-AF7", "stem-drums"])
+        let part = try #require(try JSONSerialization.jsonObject(with: Data(some.text.utf8)) as? [String: Any])
+        #expect((part["part"] as? [String: Any])?["tracks"] as? [String] == ["signal-AF7", "stem-drums"])
+    }
+
+    @Test func aCommentOnAPartIsAddedRepliedToResolvedAndDeletedByTheProgram() async throws {
+        let api = RealProgram.api
+        let played = try #require(try await api.sessions().first { $0.name == "morning_focus" })
+        let new = NewComment(startS: 10, endS: 12.5, tracks: ["signal-AF7"], text: "Noisy.")
+        let added = try #require(try await api.add(new, to: played.id).last)
+        #expect(added.startS == 10 && added.endS == 12.5 && added.tracks == ["signal-AF7"])
+        #expect(added.entries.first?.text == "Noisy." && added.entries.first?.date != nil)
+        #expect(!added.resolved)
+        let reply = try #require(try await api.reply("Yes.", to: added.id, of: played.id).last?.entries.last)
+        #expect(reply.text == "Yes." && reply.author == added.entries.first?.author)
+        #expect(try await api.resolve(added.id, of: played.id, true).last?.resolved == true)
+        #expect(try await api.resolve(added.id, of: played.id, false).last?.resolved == false)
+        let left = try await api.delete(added.entries[0].id, of: added.id, in: played.id)
+        #expect(!left.contains { $0.id == added.id })
+        #expect(try await api.comments(of: played.id) == left)
+        let everyTrack = NewComment(startS: 1, endS: 2, tracks: nil, text: "All of it.")
+        let whole = try #require(try await api.add(everyTrack, to: played.id).last)
+        #expect(whole.tracks == nil && whole.entries.first?.text == "All of it.")
+        _ = try await api.delete(whole.entries[0].id, of: whole.id, in: played.id)
     }
 
     /// What the window reads that the session played for the tests has: each value it may lack

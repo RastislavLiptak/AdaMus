@@ -58,9 +58,44 @@ struct APIClient: Sendable, Equatable {
         try await decoded("api/sessions/\(session)/electrodes")
     }
 
-    /// A part of the timeline of a session, cut out of its data.
-    func excerpt(of session: String, from start: Double, to end: Double) async throws -> Excerpt {
-        try await decoded("api/sessions/\(session)/excerpt", query: ["start_s": "\(start)", "end_s": "\(end)"])
+    /// A part of the timeline of a session, over some tracks (nil: every track): where it lies in
+    /// the files of the session.
+    func excerpt(of session: String, from start: Double, to end: Double, tracks: [String]? = nil) async throws
+        -> Excerpt
+    {
+        var query = ["start_s": "\(start)", "end_s": "\(end)"]
+        if let tracks { query["tracks"] = tracks.joined(separator: ",") }
+        return try await decoded("api/sessions/\(session)/excerpt", query: query)
+    }
+
+    // MARK: Comments
+
+    /// The comments on parts of a session; each change answers with all of them.
+    func comments(of session: String) async throws -> [Comment] {
+        try await decoded("api/sessions/\(session)/comments")
+    }
+
+    func add(_ comment: NewComment, to session: String) async throws -> [Comment] {
+        try await decoded(
+            "api/sessions/\(session)/comments", method: "POST", sending: try Self.encoder.encode(comment))
+    }
+
+    func reply(_ text: String, to comment: Comment.ID, of session: String) async throws -> [Comment] {
+        try await decoded(
+            "api/sessions/\(session)/comments/\(comment)", method: "POST",
+            sending: try Self.encoder.encode(CommentText(text: text)))
+    }
+
+    /// A comment resolved, or (false) open again.
+    func resolve(_ comment: Comment.ID, of session: String, _ resolved: Bool) async throws -> [Comment] {
+        try await decoded(
+            "api/sessions/\(session)/comments/\(comment)", method: "PATCH",
+            sending: try Self.encoder.encode(CommentResolved(resolved: resolved)))
+    }
+
+    /// An entry deleted: the first, the comment with its replies.
+    func delete(_ entry: CommentEntry.ID, of comment: Comment.ID, in session: String) async throws -> [Comment] {
+        try await decoded("api/sessions/\(session)/comments/\(comment)/\(entry)", method: "DELETE")
     }
 
     /// The samples of a track, as the program sends them: 32-bit floats of this computer.

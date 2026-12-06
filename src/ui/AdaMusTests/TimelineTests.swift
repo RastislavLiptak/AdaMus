@@ -133,6 +133,35 @@ struct TimelineRowTests {
         let rows = TimelineRow.rows(of: groups, folded: ["EEG"])
         #expect(rows.map(\.id) == ["group:EEG", "group:Focus", "track:d", "track:c"])
     }
+
+    /// Rows from the top: EEG 0 to 24, AF7 to 104, AF8 to 184, Focus to 208, d to 280, c to 336.
+    @Test func aDragCrossesTheTracksOfTheRowsItTouchesEitherWay() {
+        let rows = TimelineRow.rows(of: groups, folded: [])
+        #expect(TimelineRow.tracks(from: 30, to: 120, in: rows) == ["a", "b"])
+        #expect(TimelineRow.tracks(from: 120, to: 30, in: rows) == ["a", "b"])
+        #expect(TimelineRow.tracks(from: 50, to: 50, in: rows) == ["a"])  // within one row
+        #expect(TimelineRow.tracks(from: 103, to: 104, in: rows) == ["a", "b"])  // the edge of the next
+        #expect(TimelineRow.tracks(from: 120, to: 230, in: rows) == ["b", "d"])  // a title between
+        #expect(TimelineRow.tracks(from: 5, to: 10, in: rows).isEmpty)  // the title of a group unfolded
+    }
+
+    @Test func theTitleOfAFoldedGroupStandsForAllItsTracks() {
+        let rows = TimelineRow.rows(of: groups, folded: ["EEG"])  // EEG 0 to 24, Focus to 48, d to 120
+        #expect(TimelineRow.tracks(from: 10, to: 60, in: rows) == ["a", "b", "d"])
+        #expect(rows.filter { $0.isUnder(["b"]) }.map(\.id) == ["group:EEG"])
+    }
+
+    @Test func eachRowLiesUnderTheOnesAboveIt() {
+        #expect(TimelineRow.rows(of: groups, folded: []).map(\.top) == [0, 24, 104, 184, 208, 280])
+        #expect(TimelineRow.rows(of: groups, folded: ["EEG"]).map(\.top) == [0, 24, 48, 120])
+    }
+
+    @Test func aPartLiesOverTheRowsOfItsTracksAndOverEveryRowWhenOverEveryTrack() {
+        let rows = TimelineRow.rows(of: groups, folded: [])
+        #expect(rows.filter { $0.isUnder(["d", "a"]) }.map(\.id) == ["track:a", "track:d"])
+        #expect(rows.filter { $0.isUnder(nil) }.count == rows.count)
+        #expect(!rows.contains { $0.isUnder([]) || $0.isUnder(["gone"]) })
+    }
 }
 
 @MainActor
@@ -207,6 +236,31 @@ struct TimelineModelTests {
         #expect(model.marked == nil && model.asked == nil)
     }
 
+    @Test func aDragWithOptionMarksTheTracksItCrossedAndOneOverNoTrackNothing() {
+        let model = model()
+        model.mark(fromLanesX: 300, toLanesX: 100, tracks: ["b", "a"])
+        model.endMarking()
+        #expect(model.asked == MarkedPart(startS: 10, endS: 30, tracks: ["b", "a"]))
+        model.forgetMarked()
+        model.mark(fromLanesX: 100, toLanesX: 300, tracks: [])
+        model.endMarking()
+        #expect(model.marked == nil && model.asked == nil)
+    }
+
+    @Test func theTracksOfAPartAreSaidByTheirTitlesInTheOrderOfTheTimelineThenIdsOfNoTrack() {
+        let curve = { (id: String) in
+            Track.curve(
+                CurveTrack(
+                    id: id, title: id.uppercased(), caption: nil, steps: [], reference: nil, above: nil, below: nil,
+                    bands: [], stepped: false))
+        }
+        let model = model(tracks: [curve("x"), curve("y"), curve("z")])
+        #expect(model.titles(of: nil) == "All Tracks")
+        #expect(model.titles(of: ["z", "x"]) == ["X", "Z"].formatted(.list(type: .and, width: .narrow)))
+        #expect(model.titles(of: ["y"]) == "Y")
+        #expect(model.titles(of: ["AF7", "x"]) == ["X", "AF7"].formatted(.list(type: .and, width: .narrow)))
+    }
+
     @Test func aPartIsMarkedAsFarAsTheSessionReaches() {
         let model = model()
         model.mark(fromLanesX: -50, toLanesX: 5000)
@@ -224,7 +278,7 @@ struct TimelineModelTests {
     }
 
     @Test func aPartIsSaidFromWhenToWhenAsTheTimelineWritesTimesAndHowLong() {
-        let said = MarkedPartSheet.span(of: MarkedPart(startS: 62.5, endS: 80))
+        let said = MarkedPart(startS: 62.5, endS: 80).span
         let length = 17.5.formatted(.number.precision(.fractionLength(1)))
         #expect(
             said

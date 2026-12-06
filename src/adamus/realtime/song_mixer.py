@@ -310,7 +310,7 @@ class Mixer:
         """The vocals out in the next pause within OUT_WAIT_S, else fading from the beat, and out
         before a jump where it comes first; where the rest falls silent in a break they sing
         before they would be out, after the break so."""
-        fading, cut = self._vocals_fading(), self._cut_ahead()
+        cut = self._cut_ahead()  # coming in or in, they never fade slowly (_vocals_at)
         begin = self._rendered
         pause = self._pause_after(begin)
         carried = self._carried(pause)
@@ -318,15 +318,15 @@ class Mixer:
             begin = carried
             pause = self._pause_after(begin)
         fade = round(SLOW_FADE_S * self._rate)
-        if pause is None or (fading and pause[0] > self._rendered):
+        if pause is None:
             if cut is not None and begin + fade > cut:
-                self._out_before(cut, fading)
+                self._out_before(cut, False)
             elif begin > self._rendered:
                 self._vocals_due = (begin, fade, 0.0)
             else:
                 self._change_vocals(fade, 0.0)
         elif cut is not None and pause[0] > cut:
-            self._out_before(cut, fading)
+            self._out_before(cut, False)
         else:
             self._vocals_at(pause, 0.0)
 
