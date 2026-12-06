@@ -15,16 +15,16 @@ from adamus.session_format import EVENT_MUSIC_START, log_time, read_log_line
 from tests.support.finished_sessions import FinishedSession, config_with, synthetic_signals
 from tests.support.synthetic_dataset import Protocol, write_recording
 
-QUIET, LOUD = 0.05, 0.5  # of the stand-in music at rest and in focus
-TONE_HZ = 440
+LEVEL = 0.25  # of each tone of the stand-in music
+DULL_HZ, BRIGHT_HZ = 220, 2200  # its tone all along, and the one that joins it in focus
 MUSIC_RATE = 48000  # Hz
 
 STEP_NUMBER = re.escape(STEP_LOG.split("%d")[0]) + r"(\d+)"  # in a line a step logged
 
 
 def write_music(session: FinishedSession) -> None:
-    """A WAV for the time from the start of the music to the end of the session, louder where
-    the music was told to follow focus."""
+    """A WAV for the time from the start of the music to the end of the session, brighter where
+    the music was told to follow focus: a high tone joins the low one there."""
     start = next(e["t"] for e in session.events if e["type"] == EVENT_MUSIC_START)
     end = session.events[-1]["t"]
     times = np.arange(int((end - start) * MUSIC_RATE)) / MUSIC_RATE
@@ -32,7 +32,8 @@ def write_music(session: FinishedSession) -> None:
             for t in session.ticks if t["t_sent"] is not None]  # fmt: skip
     told = [float(focus) for _, focus in sent]
     focus = np.interp(times, [at for at, _ in sent], told) if sent else 0 * times
-    wave = (QUIET + (LOUD - QUIET) * focus) * np.sin(2 * np.pi * TONE_HZ * times)
+    dull, bright = (np.sin(2 * np.pi * hz * times) for hz in (DULL_HZ, BRIGHT_HZ))
+    wave = LEVEL * (dull + focus * bright)
     soundfile.write(session.directory / c.FILE_AUDIO, np.column_stack([wave, wave]),
                     MUSIC_RATE, subtype="PCM_16")  # fmt: skip
 

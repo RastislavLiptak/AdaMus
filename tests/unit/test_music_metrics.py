@@ -1,5 +1,5 @@
 """evaluation.metrics of the music: its dropouts, how quickly it followed the state it was told,
-how its loudness followed it and how the audio is read, on hand-made sessions and sound with
+how its brightness followed it and how the audio is read, on hand-made sessions and sound with
 known answers."""
 
 import json
@@ -128,12 +128,26 @@ def played(session, gains):
     rows.tofile(session.directory / c.FILE_STEMS)
 
 
-def loud_where(focus, after_s, seconds=SECONDS, quiet=0.1, loud=0.5):
-    """Audio at ``loud`` where the music was told focus ``after_s`` before, ``quiet`` elsewhere."""
-    times = np.arange(round(seconds * RATE)) / RATE - after_s
+DULL_HZ, BRIGHT_HZ = 200.0, 2000.0  # of the stand-in music at rest and in focus
+
+
+def bright_where(focus, after_s, seconds=SECONDS, level=0.3, louder=1.0):
+    """Audio of ``level``, a tone of BRIGHT_HZ where the music was told focus ``after_s`` before
+    and of DULL_HZ elsewhere; ``louder`` times as loud there."""
+    times = np.arange(round(seconds * RATE)) / RATE
+    step = np.clip(((times - after_s) // c.HOP_S).astype(int), 0, len(focus) - 1)
+    told = np.where(times >= after_s, np.asarray(focus)[step], 0.0) == 1
+    tone = np.sin(2 * np.pi * np.where(told, BRIGHT_HZ, DULL_HZ) * times)
+    return (level * np.where(told, louder, 1.0) * tone).astype(np.float32)
+
+
+def as_loud_where(focus, seconds=SECONDS, quiet=0.1, loud=0.5):
+    """Audio of one tone of DULL_HZ, ``loud`` where the music was told focus, ``quiet`` elsewhere:
+    louder in focus, but no brighter."""
+    times = np.arange(round(seconds * RATE)) / RATE
     step = np.clip((times // c.HOP_S).astype(int), 0, len(focus) - 1)
-    told = np.where(times >= 0, np.asarray(focus)[step], 0.0)
-    return np.where(told == 1, loud, quiet).astype(np.float32)
+    level = np.where(np.asarray(focus)[step] == 1, loud, quiet)
+    return (level * np.sin(2 * np.pi * DULL_HZ * times)).astype(np.float32)
 
 
 def music_told(folder, told):
@@ -227,94 +241,122 @@ class TestMusicResponse:
 
 
 class TestMusicFollowing:
-    @pytest.mark.parametrize("response_s", [0.0, 1.0, 2.5])
-    def test_music_loud_where_focus_was_told_follows_it_fully(self, session, response_s):
-        found = metrics.music_following(session, loud_where(TOLD, response_s), RATE, response_s)
+    def test_music_bright_where_focus_was_told_follows_it(self, session):
+        found = metrics.music_following(session, bright_where(TOLD, 0.0), RATE)
         assert found is not None
-        assert found["auc"] == 1.0 and found["r"] > 0.95
+        assert found["r"] > 0.9 and found["auc"] > 0.95
 
-    def test_music_compared_at_the_wrong_response_follows_less(self, session):
-        late = loud_where(TOLD, 3.0)
-        right, wrong = (metrics.music_following(session, late, RATE, s) for s in (3.0, 0.0))
-        assert right is not None and wrong is not None
-        assert wrong["r"] < right["r"] and wrong["auc"] < right["auc"]
+    def test_music_that_follows_late_follows_less(self, session):
+        """The control and the music are compared as the control was told: a response of
+        seconds counts against the music."""
+        on_time, late = (metrics.music_following(session, bright_where(TOLD, after_s), RATE)
+                         for after_s in (0.0, 3.0))  # fmt: skip
+        assert on_time is not None and late is not None
+        assert late["r"] < on_time["r"] - 0.3 and late["auc"] < on_time["auc"] - 0.1
 
     def test_music_that_ignores_the_control_does_not_follow_it(self, session):
         unrelated = np.random.default_rng(1).integers(0, 2, len(TOLD)).astype(float)
-        found = metrics.music_following(session, loud_where(unrelated, 0.0), RATE, 0.0)
+        found = metrics.music_following(session, bright_where(unrelated, 0.0), RATE)
         assert found is not None and abs(found["r"]) < 0.5 and abs(found["auc"] - 0.5) < 0.3
 
-    def test_the_music_and_the_control_are_compared_over_five_seconds(self):
-        assert metrics.MACRO_S == 5.0
+    def test_music_louder_in_focus_but_no_brighter_does_not_follow_it(self, session):
+        """What AdaMus changes between the states is the timbre of the music: loudness alone is
+        not followed."""
+        found = metrics.music_following(session, as_loud_where(TOLD), RATE)
+        assert found is not None and abs(found["r"]) < 0.3 and abs(found["auc"] - 0.5) < 0.2
 
-    def test_the_rise_and_fall_are_compared_not_each_step(self, session):
-        """Every other step of focus heard the other way round: each step disagrees, but over
-        MACRO_S the music still rises and falls with the control."""
-        flickering = np.array(TOLD)
-        flickering[4:20:2] = 0.0
-        found = metrics.music_following(session, loud_where(flickering, 0.0), RATE, 0.0)
-        assert found is not None and found["r"] > 0.8
+    def test_how_loud_the_music_is_does_not_change_how_it_followed(self, session):
+        """Twice as loud in focus or not: what is measured is its brightness alone (but for the
+        frames across a switch, where a louder step sounds a little brighter)."""
+        found = [metrics.music_following(session, bright_where(TOLD, 0.0, louder=louder), RATE)
+                 for louder in (1.0, 2.0)]  # fmt: skip
+        assert found[0] == pytest.approx(found[1], abs=1e-3)
 
-    def test_none_without_the_response_or_a_change(self, session, folder):
-        assert metrics.music_following(session, loud_where(TOLD, 0.0), RATE, None) is None
+    def test_where_the_music_is_silent_is_left_out(self, session):
+        """A second of silence in the focus from 4 s: it is neither bright nor dull, and the
+        frames around it are averaged over what was heard."""
+        music = bright_where(TOLD, 0.0)
+        silent = music.copy()
+        silent[4 * RATE : 5 * RATE] = 0.0
+        found, whole = (metrics.music_following(session, sound, RATE) for sound in (silent, music))
+        assert found is not None and whole is not None
+        assert found["auc"] == pytest.approx(whole["auc"], abs=1e-3) and found["r"] > 0.9
+
+    def test_frames_are_measured_the_same_however_many_at_once(self, session, monkeypatch):
+        whole = metrics.music_following(session, bright_where(TOLD, 0.0), RATE)
+        monkeypatch.setattr(metrics, "SPECTRUM_BLOCK", 7)
+        found = metrics.music_following(session, bright_where(TOLD, 0.0), RATE)
+        assert found == pytest.approx(whole)
+
+    def test_brightness_is_the_spectral_centroid_of_each_frame(self):
+        """A tone is as bright as its frequency, each frame at its middle."""
+        times = np.arange(3 * RATE) / RATE
+        bright, middles = metrics.brightness(np.sin(2 * np.pi * BRIGHT_HZ * times), RATE)
+        assert bright == pytest.approx(BRIGHT_HZ, rel=0.01)
+        assert middles[0] == pytest.approx(metrics.SPECTRUM_FRAMES / 2 / RATE)
+        assert np.diff(middles) == pytest.approx(metrics.FRAME_HOP / RATE)
+
+    def test_brightness_changes_over_a_second(self):
+        """Dull for two seconds, then bright: half a second before the change all dull, at it
+        half way, half a second after it all bright."""
+        times = np.arange(4 * RATE) / RATE
+        tone = np.sin(2 * np.pi * np.where(times < 2, DULL_HZ, BRIGHT_HZ) * times)
+        bright, middles = metrics.brightness(tone, RATE)
+
+        def at(second):
+            return bright[np.argmin(np.abs(middles - second))]
+
+        assert at(1.4) == pytest.approx(DULL_HZ, rel=0.05)
+        assert at(2.0) == pytest.approx((DULL_HZ + BRIGHT_HZ) / 2, rel=0.1)
+        assert at(2.6) == pytest.approx(BRIGHT_HZ, rel=0.05)
+
+    def test_none_without_a_change_or_a_frame_heard(self, session, folder):
         at_rest = [tick(k, block=2, f=0.0) for k in range(len(TOLD))]
         quiet = folder(at_rest, session.events)
-        assert metrics.music_following(quiet, loud_where(TOLD, 0.0), RATE, 0.0) is None
+        assert metrics.music_following(quiet, bright_where(TOLD, 0.0), RATE) is None
+        shorter_than_a_frame = bright_where(TOLD, 0.0)[: metrics.SPECTRUM_FRAMES - 1]
+        assert metrics.music_following(session, shorter_than_a_frame, RATE) is None
+        silence = np.zeros(round(SECONDS * RATE), dtype=np.float32)
+        assert metrics.music_following(session, silence, RATE) is None
 
-    def test_the_music_counts_from_the_step_it_began_on(self, folder):
-        """Rest was told only as the music began, focus from the next step on: that one step of
-        rest is what the focus is compared with."""
+    def test_the_music_counts_from_the_frame_it_began_on(self, folder):
+        """Rest was told only as the music began, focus from the next step on: that half second
+        of rest is what the focus is compared with."""
         told = [0.0] + [1.0] * 39
         session = music_told(folder, told)
-        found = metrics.music_following(session, loud_where(told, 0.0), RATE, 0.0)
-        assert found is not None and found["auc"] == 1.0
+        found = metrics.music_following(session, bright_where(told, 0.0), RATE)
+        assert found is not None and found["auc"] > 0.95
 
     def test_none_when_the_music_was_told_focus_as_it_began_and_never_rest(self, folder):
-        """There is no step of rest to compare the focus with."""
+        """There is no frame of rest to compare the focus with."""
         told = [1.0] * 40
         session = music_told(folder, told)
-        assert metrics.music_following(session, loud_where(told, 0.0), RATE, 0.0) is None
-
-    def test_the_rise_and_fall_needs_two_spans_of_five_seconds(self, session):
-        """Music of five seconds is a single span of MACRO_S: whether it rose with the control is
-        not known. Half a second more makes two, and it rose with it."""
-        assert TOLD[:11] == [0.0] * 4 + [1.0] * 7  # focus told at 2 s
-        for seconds, rose in ((5.0, None), (5.5, 1.0)):
-            music = loud_where(TOLD, 0.0, seconds=seconds)
-            found = metrics.music_following(session, music, RATE, 0.0)
-            assert found is not None and found["r"] == rose and found["auc"] == 1.0
-
-    def test_a_control_that_turns_within_five_seconds_neither_rises_nor_falls_over_them(
-        self, folder
-    ):
-        """Focus and rest by turns, 2.5 s each: over every MACRO_S the control is the same, so
-        whether the music rose and fell with it is not known; whether a step of focus was louder
-        than one of rest still is."""
-        told = ([0.0] * 5 + [1.0] * 5) * 4
-        unrelated = np.random.default_rng(2).integers(0, 2, len(told)).astype(float)
-        session = music_told(folder, told)
-        found = metrics.music_following(session, loud_where(unrelated, 0.0), RATE, 0.0)
-        assert found is not None and found["r"] is None and isinstance(found["auc"], float)
+        assert metrics.music_following(session, bright_where(told, 0.0), RATE) is None
 
     def test_music_that_never_changes_does_not_rise_with_the_control(self, session):
-        found = metrics.music_following(session, loud_where(TOLD, 0.0, loud=0.1), RATE, 0.0)
+        """The same hop of a tone over and over: every frame the same, as bright as the next."""
+        hop = 0.3 * np.sin(2 * np.pi * np.arange(metrics.FRAME_HOP) / 32)
+        music = np.tile(hop, round(SECONDS * RATE) // metrics.FRAME_HOP)
+        found = metrics.music_following(session, music, RATE)
         assert found is not None and found["r"] is None and found["auc"] == 0.5
 
 
 class TestAudio:
     def test_the_metrics_of_the_music_as_it_was_heard(self, session):
-        pcm = (loud_where(TOLD, 1.0) * 30000).astype(np.int16)
+        pcm = (bright_where(TOLD, 0.0) * 30000).astype(np.int16)
         soundfile.write(session.directory / c.FILE_AUDIO, np.column_stack([pcm, pcm]), RATE)
         played(session, {"drums": [(3.0, 1.0)], "bass": [(3.0, 1.0)], "vocals": [(3.0, 1.0)]})
         result = metrics.compute_metrics(session.directory)
-        assert result["audio_dropouts"] == {"count": 0}  # silence in the music is no dropout
+        assert result["audio_dropouts"] == {"count": 0}
         assert result["music_response_s"]["median"] == pytest.approx(1.0)
-        assert result["music_following"]["auc"] == 1.0
+        heard = metrics.read_audio(session.directory / c.FILE_AUDIO)[0]
+        assert result["music_following"] == metrics.music_following(session, heard, RATE)
+        assert result["music_following"]["auc"] > 0.95
 
     def test_audio_with_one_channel_is_read_like_any_other(self, session):
-        pcm = (loud_where(TOLD, 0.0) * 30000).astype(np.int16)
+        pcm = (bright_where(TOLD, 0.0) * 30000).astype(np.int16)
         soundfile.write(session.directory / c.FILE_AUDIO, pcm, RATE, "PCM_16")
-        assert metrics.audio_metrics(session, 0.0)["music_following"]["auc"] == 1.0
+        assert metrics.audio_metrics(session)["music_following"]["auc"] > 0.95
 
     @pytest.mark.parametrize(
         ("rise", "fall", "expected"),
@@ -336,7 +378,7 @@ class TestAudio:
         audio = session.directory / c.FILE_AUDIO
         soundfile.write(audio, np.zeros((RATE, 2), dtype=np.int16), RATE)
         audio.write_bytes(audio.read_bytes()[:cut_to])
-        assert metrics.audio_metrics(session, 1.0) == {
+        assert metrics.audio_metrics(session) == {
             "audio_dropouts": {"count": 0}, "music_following": None,
         }  # fmt: skip
         assert metrics.compute_metrics(session.directory)["record_completeness"]["passed"]

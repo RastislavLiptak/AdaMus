@@ -11,7 +11,6 @@ from typing import Any
 from adamus import constants as c
 from adamus.activity_log import ACTION_ANALYSIS_FAILED, ACTION_SESSION_STARTED, ACTION_START_FAILED
 from adamus.errors import AdamusError
-from adamus.evaluation.metrics import MACRO_S
 from adamus.evaluation.session_reader import NOT_COMPLETE, SessionFolder, load_session_folder
 from adamus.evaluation.session_statistics import Statistics, statistics_of
 from adamus.server.api_models import (
@@ -95,9 +94,9 @@ def highlights_of(statistics: Statistics, metrics: dict[str, Any]) -> list[list[
             ("Music Response", response.get("median"), "duration",
              "from a switch until every stem plays it, the median", MUSIC),
             ("Music Follows Control", following.get("r"), "decimal",
-             f"how its loudness rises and falls with focus, over {MACRO_S:g} s", MUSIC),
+             "how its brightness rises and falls with focus", MUSIC),
             ("Music Tells States Apart", following.get("auc"), "decimal",
-             "chance a step of focus sounds louder than one of rest", MUSIC),
+             "chance a moment of focus sounds brighter than one of rest", MUSIC),
             ("Song Heard", metrics.get("song_heard"), "percent",
              "of the song played at least once", MUSIC),
         ],

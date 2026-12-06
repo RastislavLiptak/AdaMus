@@ -156,8 +156,8 @@ def test_the_music_is_recorded_for_the_length_of_the_session(runs):
 
 
 def test_the_music_follows_the_control(runs):
-    """In focus the drums and the vocals play too, and the bass louder: the music is louder, and
-    is so within a beat or two of each switch, the vocals at their next pause."""
+    """In focus the drums and the vocals play too, unoccluded: the music is brighter, and is so
+    within a beat or two of each switch, the vocals at their next pause."""
     metrics = runs["first"]["metrics"]
     response = metrics["music_response_s"]["median"]
     assert response <= 2.5

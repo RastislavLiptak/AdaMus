@@ -516,8 +516,8 @@ def test_the_main_results_say_what_they_mean_also_without_a_clean_step(played):
         ["of the steps of focus blocks", "of the steps of rest blocks",
          "of the steps clean enough to use"],
         ["from a switch until every stem plays it, the median",
-         "how its loudness rises and falls with focus, over 5 s",
-         "chance a step of focus sounds louder than one of rest",
+         "how its brightness rises and falls with focus",
+         "chance a moment of focus sounds brighter than one of rest",
          "of the song played at least once"],
     ]  # fmt: skip
 

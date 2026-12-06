@@ -11,6 +11,9 @@ from typing import Any
 
 import numpy as np
 import soundfile
+from numpy.lib.stride_tricks import sliding_window_view
+from scipy.ndimage import uniform_filter1d
+from scipy.signal import get_window
 from scipy.stats import mannwhitneyu, pearsonr
 
 from adamus import constants as c
@@ -24,7 +27,7 @@ from adamus.session_format import (
     METER_HZ,
     MUSIC_STARTS,
 )
-from adamus.song_analysis import levels
+from adamus.song_analysis import decibels
 from adamus.song_library import song_in
 from adamus.stems import gain_of
 
@@ -33,10 +36,21 @@ AUDIO_BLOCK = 1 << 20  # audio frames read at a time: a session has no upper len
 # whole file at once as two channels of floats would need gigabytes
 # a stem's gain this near the one a state wants is the one it wants (they are stored as float32)
 GAIN_TOLERANCE = 1e-3
-# The loudness of the music is compared with the control over this long, so that what is
-# compared is how the two rise and fall, not each step: a step of the detector is half a second,
-# and its state may flip within a second or two.
-MACRO_S = 5.0
+# How the music followed the state it was told is measured as Music ControlNet (Wu et al., IEEE/ACM
+# TASLP 2024) measures how music follows a time-varying control: Pearson's correlation of the
+# control with what is measured of the audio, frame by frame, that measure smoothed over a second
+# (its "micro" correlation, of one piece). What AdaMus changes between the states is the timbre of
+# the music (occluded at rest, its bed alone), not its loudness (makeup gain), so what is measured
+# is the spectral centroid, the correlate of brightness (Schubert & Wolfe, Acta Acustica 2006).
+# Each song of the library rendered whole in each state (2026-12-06), it told them apart best of
+# the measures of brightness with no cut-off to choose: r 0.91 the median, 0.82 the least; the
+# loudness 0.40 and 0.16.
+SPECTRUM_FRAMES = 2048  # samples in a frame (43 ms at 48 kHz); half or twice moves r by under 0.02
+FRAME_HOP = SPECTRUM_FRAMES // 4
+SMOOTH_S = 1.0  # as Music ControlNet; a moving average (Savitzky-Golay of first order), which
+# told the states apart better than of the third
+SILENCE_DB = -70.0  # a frame this far under full scale is left out, as BS.1770 gates silence
+SPECTRUM_BLOCK = 4096  # frames whose spectra are taken at once: a session has no upper length
 PERCENTILE_KEY = f"p{c.PERCENTILE}"  # how the high percentile is called in metrics.json
 
 
@@ -212,31 +226,49 @@ def state_at(changes: list[tuple[float, str]], times: np.ndarray) -> np.ndarray:
     return focus[np.searchsorted(at, times, side="right")]
 
 
-def music_following(
-    session: SessionFolder, mono: np.ndarray, rate: int, response_s: float | None
-) -> Result | None:
-    """How the loudness of the music followed the state it was told, ``response_s`` after it:
-    its correlation with the control over MACRO_S ("r": 1 when it rises and falls with it), and
-    the chance a step of focus is louder than one of rest ("auc": 0.5 when it is no louder). None
-    without the music's response, or when the control or the music never changed."""
+def brightness(mono: np.ndarray, rate: int) -> tuple[np.ndarray, np.ndarray]:
+    """The spectral centroid of ``mono`` (Hz) in each frame of SPECTRUM_FRAMES, every FRAME_HOP
+    samples, averaged over the frames heard within SMOOTH_S around it, and when the middle of
+    each frame is (seconds); only the frames heard, louder than SILENCE_DB."""
+    if len(mono) < SPECTRUM_FRAMES:
+        return np.empty(0), np.empty(0)
+    frames = sliding_window_view(mono, SPECTRUM_FRAMES)[::FRAME_HOP]
+    window = get_window("hann", SPECTRUM_FRAMES)
+    bins = np.fft.rfftfreq(SPECTRUM_FRAMES, 1 / rate)
+    centroid, level = np.empty(len(frames)), np.empty(len(frames))
+    for begin in range(0, len(frames), SPECTRUM_BLOCK):
+        block = frames[begin : begin + SPECTRUM_BLOCK].astype(np.float64)
+        magnitude = np.abs(np.fft.rfft(block * window, axis=1))
+        total = magnitude.sum(axis=1)
+        centroid[begin : begin + len(block)] = magnitude @ bins / np.where(total > 0, total, 1)
+        level[begin : begin + len(block)] = decibels(np.mean(block**2, axis=1))
+    heard = (level > SILENCE_DB).astype(np.float64)
+    size = max(1, round(SMOOTH_S * rate / FRAME_HOP))
+    summed = uniform_filter1d(centroid * heard, size, mode="nearest")
+    weight = uniform_filter1d(heard, size, mode="nearest")  # above 0 around each frame heard
+    middles = (np.arange(len(frames)) * FRAME_HOP + SPECTRUM_FRAMES / 2) / rate
+    kept = heard == 1
+    return summed[kept] / weight[kept], middles[kept]
+
+
+def music_following(session: SessionFolder, mono: np.ndarray, rate: int) -> Result | None:
+    """How the brightness of the music followed the state it was told, frame by frame as it was
+    told, so that the time the music took to follow counts against it: their correlation ("r":
+    1 when the music is brighter in focus and duller at rest, every frame of the session; 0 when
+    it does not follow), and the chance a frame of focus is brighter than one of rest ("auc": 0.5
+    when it is not). None when the control never changed, or one state was never heard."""
     changes = told_changes(session)
-    if response_s is None or not changes:
+    if not changes:
         return None
-    loud = levels(mono.astype(np.float64), round(c.HOP_S * rate))  # of each step, in dB
-    times = np.arange(len(loud)) * c.HOP_S - response_s  # when the music of each step was told
+    bright, times = brightness(mono, rate)
     control = state_at(changes, times)
-    kept = times >= 0
-    control, loud = control[kept], loud[kept]
-    focus, rest = loud[control == 1], loud[control == 0]
+    focus, rest = bright[control == 1], bright[control == 0]
     if not len(focus) or not len(rest):
         return None
     auc = auc_of(focus, rest)
-    steps = round(MACRO_S / c.HOP_S)
-    window = np.full(steps, 1 / steps)
-    shape = np.convolve(control, window, "valid"), np.convolve(loud, window, "valid")
-    if len(shape[0]) < 2 or np.ptp(shape[0]) == 0 or np.ptp(shape[1]) == 0:
+    if np.ptp(bright) == 0:
         return {"r": None, "auc": auc}
-    correlation: Any = pearsonr(*shape)  # as for the test above
+    correlation: Any = pearsonr(control, bright)  # as for the test above
     return {"r": float(correlation.statistic), "auc": auc}
 
 
@@ -258,17 +290,16 @@ def read_audio(path: Path) -> tuple[np.ndarray, int]:
         return mono, audio.samplerate
 
 
-def audio_metrics(session: SessionFolder, response_s: float | None) -> dict[str, Any]:
+def audio_metrics(session: SessionFolder) -> dict[str, Any]:
     """The metrics of the music as it was heard: how often it dropped out, and how it followed
-    the control ``response_s`` after it; the second null when there is no audio.wav that can be
-    read."""
+    the control; the second null when there is no audio.wav that can be read."""
     try:
         mono, rate = read_audio(session.directory / c.FILE_AUDIO)
     except soundfile.SoundFileError:  # also when the file is not there
         return {"audio_dropouts": dropouts(session), "music_following": None}
     return {
         "audio_dropouts": dropouts(session),
-        "music_following": music_following(session, mono, rate, response_s),
+        "music_following": music_following(session, mono, rate),
     }
 
 
@@ -322,7 +353,7 @@ def compute_metrics(directory: Path) -> Result:
         "control_latency_s": summary_of(session.control_latencies()),
         "step_interval_s": step_regularity(session),
         "music_response_s": music,
-        **audio_metrics(session, response_s),
+        **audio_metrics(session),
         "song_heard": song_heard(session),
         # From a change of state to an audible change: the detector's response time, then the
         # music's.
