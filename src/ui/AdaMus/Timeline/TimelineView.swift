@@ -286,13 +286,24 @@ struct Playhead: View {
     let model: TimelineModel
 
     var body: some View {
-        let x = model.scale.x(of: model.playhead)
-        if model.pointsPerSecond > 0, x >= 0, x <= model.plotWidth {
+        PlayheadLine(time: model.playhead, scale: model.scale, width: model.plotWidth)
+    }
+}
+
+/// The line of a playhead at ``time``, across lanes ``width`` wide at ``scale``; none outside them.
+struct PlayheadLine: View {
+    let time: Double
+    let scale: TimeScale
+    let width: Double
+
+    var body: some View {
+        let x = scale.x(of: time)
+        if scale.pointsPerSecond > 0, x >= 0, x <= width {
             Rectangle()
                 .fill(Color.accentColor)
                 .frame(width: Metrics.playhead)
                 // whole also at the edges of the view, as at the start of the session
-                .offset(x: min(max(x - Metrics.playhead / 2, 0), model.plotWidth - Metrics.playhead))
+                .offset(x: min(max(x - Metrics.playhead / 2, 0), width - Metrics.playhead))
                 .accessibilityHidden(true)
         }
     }

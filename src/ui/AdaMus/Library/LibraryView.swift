@@ -28,7 +28,6 @@ struct LibraryWindow: View {
             }
         }
         .background(WindowHook.toTheActiveSpace)
-        .background(WindowHook.toTheMainDisplay)
     }
 }
 

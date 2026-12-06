@@ -7,7 +7,8 @@ session (its folder, what it played, whether the focus model learned from the pe
 recording) and the part (from when to when, over which tracks by their ids, none: every
 track; its samples, the lines of the recordings, the time of day of the logs, the seconds of
 the music, the steps). Its size does not grow with the part. Times are seconds of the timeline:
-0 is the first sample of EEG.
+0 is the first sample of EEG. A comment on a part says, before them, which comment it is and
+where it is kept.
 """
 
 import json
@@ -22,7 +23,7 @@ from adamus import constants as c
 from adamus.datasets import person_of
 from adamus.evaluation.metrics import received_timestamps
 from adamus.evaluation.session_reader import SessionFolder, load_session_folder
-from adamus.server.api_models import AudioTrack
+from adamus.server.api_models import AudioTrack, Comment
 from adamus.server.dashboard_sections import caution_of
 from adamus.server.timeline import SessionTracks, step_times
 from adamus.session_format import log_time, name_of
@@ -116,6 +117,17 @@ def wav_seconds(audio: AudioTrack, start_s: float, end_s: float) -> list[float] 
     return [round(min(max(0.0, moment), audio.duration_s), SECONDS) for moment in heard]
 
 
+def excerpt_data(
+    folder: Path, tracks: SessionTracks, start_s: float, end_s: float,
+    marked: list[str] | None,
+) -> dict[str, Any]:  # fmt: skip
+    session = load_session_folder(folder)
+    return {
+        "session": session_data(session),
+        "part": part_data(session, tracks, start_s, end_s, marked),
+    }
+
+
 def excerpt_of(
     folder: Path, tracks: SessionTracks, start_s: float, end_s: float,
     marked: list[str] | None,
@@ -123,9 +135,16 @@ def excerpt_of(
     """The part of the session in ``folder`` from ``start_s`` to ``end_s`` of its timeline, over
     the tracks of the ids ``marked`` (every track: None); ``tracks`` are what its timeline
     shows."""
-    session = load_session_folder(folder)
-    data = {
-        "session": session_data(session),
-        "part": part_data(session, tracks, start_s, end_s, marked),
-    }
+    return written(excerpt_data(folder, tracks, start_s, end_s, marked))
+
+
+def comment_excerpt(folder: Path, tracks: SessionTracks, comment: Comment) -> str:
+    """A comment on the session in ``folder``: which it is and the file that keeps it (its
+    texts are read there), then the session and the part it is on, as excerpt_of has them."""
+    kept = {"id": comment.id, "file": str((folder / c.FILE_COMMENTS).resolve())}
+    part = excerpt_data(folder, tracks, comment.start_s, comment.end_s, comment.tracks)
+    return written({"comment": kept, **part})
+
+
+def written(data: dict[str, Any]) -> str:
     return json.dumps(data, indent=INDENT, ensure_ascii=False) + c.LINE_END

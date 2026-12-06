@@ -2,10 +2,14 @@
 // issues, as the margin of a document shows them, each with its replies: its part and tracks
 // (clicked, the playhead goes to its start), whether it is resolved (resolved, it is dimmed and
 // takes no reply until it is open again), then who wrote each entry and when, and what, which
-// stays as it was written; a reply is written under them and sent by its button or Return, as a
-// comment is in the sheet it is written in. An entry is deleted by its button once asked again
-// (HIG "Alerts": it cannot be undone), the first with its replies. A comment just added is
-// scrolled to, once.
+// stays as it was written; a reply is written under them, Return beginning a new line, and sent
+// by its button, the primary one there, as a comment is in the sheet it is written in. An entry
+// is deleted by its button once asked again (HIG "Alerts": it cannot be undone), the first with
+// its replies. Beside whether it is resolved, a comment also says, in a popover (HIG
+// "Popovers": a little information, for a moment), which it is and where its part lies, and
+// copies that, so that it can be pointed at elsewhere (in a message to Claude, say): once for
+// the comment and its replies, which are on the same part. A comment just added is scrolled to,
+// once.
 import SwiftUI
 
 struct CommentsList: View {
@@ -65,7 +69,8 @@ struct CommentsList: View {
         }
     }
 
-    /// Where the comment lies, which puts the playhead at its start, and whether it is resolved.
+    /// Where the comment lies, which puts the playhead at its start; what it is; and whether it is
+    /// resolved.
     private func header(of comment: Comment) -> some View {
         HStack {
             Button("\(comment.part.span) · \(timeline.titles(of: comment.tracks))") {
@@ -75,6 +80,9 @@ struct CommentsList: View {
             .foregroundStyle(.secondary)
             .help("Go to This Part")
             Spacer()
+            CommentInfo(comment: comment, tracks: timeline.titles(of: comment.tracks)) {
+                try await comments.excerpt(of: comment)
+            }
             Button(
                 comment.resolved ? "Reopen" : "Resolve",
                 systemImage: comment.resolved ? "checkmark.circle.fill" : "checkmark.circle"
@@ -82,6 +90,7 @@ struct CommentsList: View {
                 Task { await comments.resolve(comment, !comment.resolved) }
             }
             .buttonStyle(.borderless)
+            .labelStyle(.iconOnly)  // as its neighbours: two buttons, each one symbol
             .help(comment.resolved ? "Open This Comment Again" : "Mark This Comment as Resolved")
         }
     }
@@ -118,20 +127,56 @@ struct CommentEntryRow: View {
     }
 }
 
-/// Where a reply to a comment is written: sent by its button or Return, then emptied; kept when
-/// it could not be sent.
+/// Which a comment is and where its part lies, said by a popover from its button, and copied
+/// from there as the program writes it: the comment (its id, the file that keeps it), the
+/// session, and the part, as the sheet of a part marked copies it.
+struct CommentInfo: View {
+    let comment: Comment
+    /// The tracks it is about, by their titles.
+    let tracks: String
+    let read: () async throws -> String
+    @State private var isShown = false
+    @State private var problem: String?
+
+    var body: some View {
+        Button("Comment Info", systemImage: "info.circle") { isShown = true }
+            .buttonStyle(.borderless)
+            .labelStyle(.iconOnly)
+            .help("Show Info About This Comment")
+            .popover(isPresented: $isShown, arrowEdge: .bottom) {
+                Form {
+                    LabeledContent("Comment") {
+                        Text(comment.id).monospaced().textSelection(.enabled)
+                    }
+                    LabeledContent("Part", value: comment.part.span)
+                    LabeledContent("Tracks", value: tracks)
+                    LabeledContent("Reference") {
+                        CopyButton(read: read, problem: $problem)
+                    }
+                    if let problem {
+                        Label(problem, systemImage: "xmark.octagon").foregroundStyle(.red)
+                    }
+                }
+                .formStyle(.grouped)
+                .scrollDisabled(true)
+                .frame(width: Metrics.commentInfo)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+    }
+}
+
+/// Where a reply to a comment is written, Return beginning a new line: sent by its button, then
+/// emptied; kept when it could not be sent.
 struct ReplyField: View {
     let reply: (String) async -> Bool
     @State private var draft = ""
     @State private var isSending = false
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            TextField("Reply", text: $draft, prompt: Text("Reply"), axis: .vertical)
-                .lineLimit(Metrics.commentLines)
-                .labelsHidden()
-                .onSubmit(send)
+        HStack(alignment: .bottom) {
+            CommentEditor(title: "Reply", prompt: "Reply", text: $draft)
             Button("Reply", action: send)
+                .buttonStyle(.borderedProminent)
                 .disabled(text.isEmpty || isSending)
         }
     }

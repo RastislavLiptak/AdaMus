@@ -15,7 +15,6 @@ struct AdaMusApp: App {
             ProgramView()
                 .environment(program)
                 .task { program.start() }
-                .background(WindowHook.toTheMainDisplay)
         }
         .defaultSize(Metrics.window)
         .commands {

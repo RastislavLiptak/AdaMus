@@ -48,7 +48,8 @@ struct MarkedPart: Identifiable, Hashable {
 final class TimelineModel {
     let timeline: Timeline
     let soundURL: URL?
-    private let audio: AudioTrack?
+    /// The track of the sound played from ``soundURL``.
+    let audio: AudioTrack?
 
     /// The pyramid of every layer of every signal and of the sound, by the track.
     private(set) var pyramids = TrackPyramids()

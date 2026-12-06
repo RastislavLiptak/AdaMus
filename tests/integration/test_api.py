@@ -450,6 +450,23 @@ class TestComments:
             broken.status_code == 422 and "comments.json cannot be read" in broken.json()["detail"]
         )
 
+    def test_a_comment_written_out_as_which_it_is_where_it_is_kept_and_where_its_part_lies(
+        self, api
+    ):
+        folder = api.folder / "sessions" / api.session_id
+        new = {"start_s": 10.0, "end_s": 12.5, "tracks": ["signal-AF7"], "text": "Noisy."}
+        (added,) = api.client.post(self.path(api), json=new).json()
+        answer = api.client.get(self.path(api, added["id"], "excerpt"))
+        tracks = session_tracks(folder)
+        part = json.loads(excerpt_of(folder, tracks, 10.0, 12.5, ["signal-AF7"]))
+        kept = {"id": added["id"], "file": str((folder / c.FILE_COMMENTS).resolve())}
+        assert (
+            answer.json()["text"]
+            == json.dumps({"comment": kept, **part}, indent=2, ensure_ascii=False) + "\n"
+        )
+        missing = api.client.get(self.path(api, "gone", "excerpt"))
+        assert (missing.status_code, missing.json()["detail"]) == (404, "no comment gone")
+
     def test_the_comments_of_a_session_that_is_not_there(self, api):
         answer = api.client.get("/api/sessions/20200101-000000_x/comments")
         assert (answer.status_code, answer.json()["detail"]) == (

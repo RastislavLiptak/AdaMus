@@ -6,7 +6,6 @@ printed and where its API answers, so that the app and the program cannot drift 
 import base64
 import json
 import os
-import plistlib
 import queue
 import re
 import shutil
@@ -102,12 +101,6 @@ def open_panel_in(folder):
         ["defaults", "write", app_of_the_tests(), "NSOSPLastRootDirectory", "-data", bookmark],
         check=True,
     )
-
-
-def screen_locked():
-    """Whether the screen of the Mac is locked: no window can be clicked then."""
-    shown = subprocess.run(["ioreg", "-n", "Root", "-d1", "-a"], capture_output=True, check=True)
-    return bool(plistlib.loads(shown.stdout).get("IOConsoleLocked", False))
 
 
 def counted(results):
@@ -220,7 +213,6 @@ def test_the_window_does_what_the_operator_asks(tmp_path):
     the tests of the window (src/ui/AdaMusUITests), on a program whose sessions with the headset
     take seconds, to be stopped by hand. They are told the folder it runs in, which they change
     as the computer of an operator would change, and the files the operator picks."""
-    assert not screen_locked(), "the screen is locked: the window can be tested only on an open one"
     folder = tmp_path / "run"
     play_session(folder, "morning_focus", PROTOCOL, recording="short")
     files = tmp_path / "files"  # what the operator picks in the open panel, out of Documents

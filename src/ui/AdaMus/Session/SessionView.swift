@@ -80,14 +80,12 @@ struct SessionView: View {
                 TimelineView(model: timeline, comments: session.comments, electrodes: session.electrodes)
                     .sheet(item: Binding(get: { timeline.asked }, set: { if $0 == nil { timeline.forgetMarked() } })) {
                         part in
-                        MarkedPartSheet(
-                            part: part, session: session.summary.name, tracks: timeline.titles(of: part.tracks)
-                        ) { [api = session.api, id = session.summary.id] in
+                        MarkedPartSheet(part: part, session: session.summary.name, timeline: timeline) {
+                            [api = session.api, id = session.summary.id] in
                             try await api.excerpt(of: id, from: part.startS, to: part.endS, tracks: part.tracks).text
                         } comment: { [comments = session.comments] text in
                             try await comments.add(text, on: part)
-                            inspected = .comments  // where it is now, among the others
-                            showsInspector = true
+                            inspected = .comments  // where it is, among the others, once the inspector is shown
                         }
                     }
             } else if let problem = session.timelineProblem {

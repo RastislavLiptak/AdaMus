@@ -47,12 +47,11 @@ class WindowTests: XCTestCase {
         XCTAssertTrue(ready.comes { $0.isHittable }, "the window, ready")
     }
 
-    /// Start the app anew, told ``environment``: as a new app, restoring nothing, its windows
-    /// where XCTest reaches them, wherever the operator works (WindowHook.toTheMainDisplay).
+    /// Start the app anew, told ``environment``: as a new app, restoring nothing.
     func launch(_ environment: [String: String]) {
         continueAfterFailure = false
         app.launchEnvironment = environment
-        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES", "-OnTheMainDisplay", "YES"]
+        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
         app.launch()
     }
 

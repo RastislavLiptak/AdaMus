@@ -53,7 +53,7 @@ from adamus.server.api_models import (
 )
 from adamus.server.dashboard import UNREADABLE_PROBLEMS, dashboard_of, why_unreadable
 from adamus.server.electrodes import electrodes_of, head_model
-from adamus.server.excerpt import excerpt_of
+from adamus.server.excerpt import comment_excerpt, excerpt_of
 from adamus.server.new_session import NAME_HINT, NewSession
 from adamus.server.session_catalogue import SessionCatalogue
 from adamus.server.session_runner import SessionRunner
@@ -344,6 +344,14 @@ def add_comment_routes(api: FastAPI) -> None:
     def resolve(folder: Folder, comment_id: str, said: CommentResolved) -> list[Comment]:
         with answered():
             return comments.resolve(folder, comment_id, said.resolved)
+
+    @api.get(path + "/{comment_id}/excerpt")
+    def excerpt_of_comment(services: Using, session_id: str, comment_id: str) -> Excerpt:
+        """Which comment it is, where it is kept, and where its part lies in the files."""
+        folder = folder_of(services, session_id)
+        with answered():
+            comment = comments.find(comments.comments_in(folder), comment_id)
+        return Excerpt(text=comment_excerpt(folder, tracks_of(services, session_id), comment))
 
     @api.delete(path + "/{comment_id}/{entry_id}")
     def delete_entry(folder: Folder, comment_id: str, entry_id: str) -> list[Comment]:

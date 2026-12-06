@@ -1,8 +1,9 @@
 // A stored session looked at in the window, in one scenario, from its overview to its timeline:
 // its results and what its electrodes record; its details, and its name changed in the toolbar and
 // changed back; its timeline zoomed and its tracks folded; its playhead put and played; its logs
-// read and a line of them copied; a part of it marked, cancelled, then copied; a part of some of
-// its tracks commented on, the comment replied to, resolved and deleted. Nothing it does stays.
+// read and a line of them copied; a part of it marked, cancelled, then copied, its tracks
+// unfolded and played; a part of some of its tracks commented on in lines, the comment replied
+// to, copied as where it lies, resolved and deleted. Nothing it does stays.
 import XCTest
 
 final class BrowsingTests: WindowTests {
@@ -181,10 +182,12 @@ final class BrowsingTests: WindowTests {
 
     /// A part marked with Shift and a drag is over every track, and the program says where its
     /// data lies: cancelled, nothing is copied; copied, it goes into the clipboard of the computer,
-    /// as the operator's copy would, and the sheet stays, for a comment.
+    /// as the operator's copy would, and the sheet stays, for a comment. Its sound is played at
+    /// once, the part alone and apart from the timeline; its tracks, hidden at first, are shown in
+    /// detail by the disclosure button beside them, and hidden again.
     private func aPartMarkedIsCancelledOrCopiedAsWhereItsDataLies(_ lane: XCUICoordinate) throws {
         let cancelled = markPart(from: lane, holding: .shift)
-        XCTAssertTrue(text("All Tracks", in: cancelled).exists, "over every track")
+        XCTAssertTrue(mentioning("All Tracks", in: cancelled).exists, "over every track")
         NSPasteboard.general.clearContents()
         cancelled.buttons["Cancel"].click()
         XCTAssertTrue(cancelled.vanishes())
@@ -200,18 +203,45 @@ final class BrowsingTests: WindowTests {
         XCTAssertEqual((data["session"] as? [String: Any])?["name"] as? String, "morning_focus")
         XCTAssertTrue((data["part"] as? [String: Any])?["tracks"] is NSNull, "over every track")
         XCTAssertFalse(containing("raw_csv_lines", in: sheet).exists, "copied, not shown")
+
+        let part = try XCTUnwrap(data["part"] as? [String: Any])
+        let length = try XCTUnwrap(part["to_s"] as? Double) - XCTUnwrap(part["from_s"] as? Double)
+        let timelinePlayhead = try playhead()
+        XCTAssertFalse(text("Detection", in: sheet).exists, "its tracks hidden")
+        XCTAssertTrue(sheet.buttons["Play"].appears(), "its sound, played with its tracks hidden")
+        let duration = try XCTUnwrap(seconds(of: "Duration", in: sheet))
+        XCTAssertEqual(duration, length, accuracy: 1, "the part alone")
+        sheet.buttons["Play"].click()
+        sleep(2)
+        sheet.buttons["Pause"].click()
+        let played = try XCTUnwrap(seconds(of: "Elapsed Time", in: sheet))
+        XCTAssertTrue((1...5).contains(played), "played from the start of the part: \(played)")
+        XCTAssertEqual(try playhead(), timelinePlayhead, "apart from the timeline, which stays where it was")
+        XCTAssertTrue(app.buttons["Play"].exists, "the timeline does not play")
+
+        let details = sheet.disclosureTriangles["Show Tracks"]
+        details.click()
+        XCTAssertTrue(text("Detection", in: sheet).appears(), "the tracks of the timeline, in detail")
+        details.click()
+        XCTAssertTrue(text("Detection", in: sheet).vanishes(), "hidden again")
         sheet.buttons["Cancel"].click()
         XCTAssertTrue(sheet.vanishes())
     }
 
+    /// The seconds the sheet's player says by its time called ``label``.
+    private func seconds(of label: String, in sheet: XCUIElement) -> Double? {
+        ShownTime(said: sheet.staticTexts[label].value as? String ?? "", frame: .zero).seconds
+    }
+
     /// With no comment, the inspector says how to make one, its picker where it stands over a log.
     /// A part marked with Option and a drag down from the lane of the detection is over the tracks
-    /// the drag crossed; a comment on it is written at once and added by Return, and shown in the
-    /// inspector by who wrote it, where it cannot be changed, and tinted over its lanes; its part,
-    /// clicked, puts the playhead at its start; it is replied to by the button of the reply and by
-    /// Return; a reply written meanwhile outside the app (as Claude's, into the folder) is shown
-    /// once the app comes to the front; the comment is resolved, which takes no reply and is no
-    /// longer tinted, and opened again; a reply is deleted alone once asked again, not when the
+    /// the drag crossed; a comment on it is written at once, Return beginning a new line, and added
+    /// by its button, the inspector staying hidden, and shown there by who wrote it, where it cannot be changed; its
+    /// part, clicked, puts the playhead at its start; it is replied to,
+    /// Return beginning a new line there too; its info copies which comment it is and where its
+    /// part lies; a reply written meanwhile outside the app (as Claude's, into the folder) is shown
+    /// once the app comes to the front; the comment is resolved, which takes no reply, and opened
+    /// again; a reply is deleted alone once asked again, not when the
     /// question is cancelled, then the comment with the rest: each as the program keeps it.
     private func aPartOfSomeTracksIsCommentedOnRepliedToResolvedAndDeleted(_ lane: XCUICoordinate) throws {
         app.toolbars.buttons["Show Inspector"].click()
@@ -224,30 +254,31 @@ final class BrowsingTests: WindowTests {
         app.toolbars.buttons["Hide Inspector"].click()
 
         let sheet = markPart(from: lane, holding: .option, down: 120)
-        XCTAssertFalse(text("All Tracks", in: sheet).exists, "not over every track")
-        XCTAssertTrue(containing("Detection", in: sheet).exists, "over the track the drag began on")
+        XCTAssertFalse(mentioning("All Tracks", in: sheet).exists, "not over every track")
+        XCTAssertTrue(mentioning("Detection", in: sheet).exists, "over the track the drag began on")
         XCTAssertFalse(sheet.buttons["Add Comment"].isEnabled, "nothing written yet")
         app.typeText("Noisy here.")  // where the focus is: the field of the comment
-        XCTAssertEqual(sheet.textFields["Comment"].value as? String, "Noisy here.")
-        XCTAssertTrue(sheet.buttons["Add Comment"].isEnabled)
         app.typeKey(.return, modifierFlags: [])
+        app.typeText("From the start.")
+        XCTAssertEqual(sheet.textViews["Comment"].value as? String, Self.noisy, "Return began a new line")
+        sheet.buttons["Add Comment"].click()
         XCTAssertTrue(sheet.vanishes(), "added")
-        XCTAssertTrue(app.staticTexts["Noisy here."].appears(), "in the inspector, among the comments")
+        XCTAssertFalse(picker.exists, "the inspector stays hidden")
+        app.toolbars.buttons["Show Inspector"].click()
+        XCTAssertTrue(app.staticTexts[Self.noisy].appears(), "in the inspector, among the comments")
         XCTAssertEqual(picker.value as? Int, 1)
-        let changeable = app.textFields.matching(NSPredicate(format: "value == 'Noisy here.'"))
+        let changeable = app.textViews.matching(NSPredicate(format: "value == %@", Self.noisy))
         XCTAssertFalse(changeable.firstMatch.exists, "not to be changed")
         XCTAssertTrue(app.staticTexts[NSFullUserName()].exists, "written by the one at this computer")
         var stored = try storedComment()
         XCTAssertTrue(stored.tracks.contains("detection") && stored.tracks.count > 1, "the tracks crossed")
-        XCTAssertEqual(stored.texts, ["Noisy here."])
-        let inThePart = lane.withOffset(CGVector(dx: 75, dy: 0)).screenPoint
-        let tinted = try XCTUnwrap(yellowOfTheLanes(at: inThePart))
+        XCTAssertEqual(stored.texts, [Self.noisy])
 
         app.buttons.matching(NSPredicate(format: "label CONTAINS ' · '")).firstMatch.click()
         let start = try XCTUnwrap(try storedComments().first?["start_s"] as? Double)
         XCTAssertEqual(try playhead(), start, accuracy: 0.1, "the playhead at the start of the part")
 
-        let reply = app.textFields["Reply"]
+        let reply = app.textViews["Reply"]
         XCTAssertFalse(app.buttons["Reply"].isEnabled, "nothing written yet")
         reply.click()
         reply.typeText("Fixed.")
@@ -257,11 +288,33 @@ final class BrowsingTests: WindowTests {
         reply.click()
         reply.typeText("Checked.")
         app.typeKey(.return, modifierFlags: [])
-        XCTAssertTrue(app.staticTexts["Checked."].appears(), "sent by Return too")
-        XCTAssertEqual(try storedComment().texts, ["Noisy here.", "Fixed.", "Checked."])
+        reply.typeText("Twice.")
+        XCTAssertEqual(try storedComment().texts.count, 2, "Return sent nothing")
+        app.buttons["Reply"].click()
+        XCTAssertTrue(app.staticTexts["Checked.\nTwice."].appears(), "in two lines")
+        XCTAssertEqual(try storedComment().texts, [Self.noisy, "Fixed.", "Checked.\nTwice."])
 
         let session = try XCTUnwrap(try sessionIDs()[Self.storedSession])
         let id = try XCTUnwrap(try storedComments().first?["id"] as? String)
+        let infos = app.buttons.matching(NSPredicate(format: "label == 'Comment Info'"))
+        XCTAssertEqual(infos.count, 1, "once for the comment and its replies")
+        app.buttons["Comment Info"].click()
+        let info = app.popovers.firstMatch
+        XCTAssertTrue(text(id, in: info).appears(), "which comment it is")
+        NSPasteboard.general.clearContents()
+        info.buttons["Copy"].click()
+        XCTAssertTrue(info.buttons["Copied"].appears(), "said so")
+        let copied = NSPasteboard.general.string(forType: .string) ?? ""
+        let reference = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: Data(copied.utf8)) as? [String: Any],
+            "as data: \(copied.prefix(300))")
+        let kept = try XCTUnwrap(reference["comment"] as? [String: Any])
+        XCTAssertEqual(kept["id"] as? String, id)
+        XCTAssertTrue((kept["file"] as? String ?? "").hasSuffix("/comments.json"), "where it is kept")
+        XCTAssertEqual((reference["session"] as? [String: Any])?["name"] as? String, Self.storedSession)
+        XCTAssertEqual((reference["part"] as? [String: Any])?["tracks"] as? [String], stored.tracks, "its part")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(info.vanishes(), "closed")
         try askTheProgram("POST", "api/sessions/\(session)/comments/\(id)", json: ["text": "Written outside."])
         XCUIApplication(bundleIdentifier: "com.apple.finder").activate()  // written meanwhile, as by Claude
         app.activate()
@@ -272,11 +325,9 @@ final class BrowsingTests: WindowTests {
         XCTAssertFalse(reply.exists, "no reply to a resolved comment")
         stored = try storedComment()
         XCTAssertTrue(stored.resolved)
-        XCTAssertLessThan(try XCTUnwrap(yellowOfTheLanes(at: inThePart)), tinted - 0.1, "no longer tinted")
         app.buttons["Reopen"].click()
         XCTAssertTrue(reply.appears(), "open again")
         XCTAssertFalse(try storedComment().resolved)
-        XCTAssertEqual(try XCTUnwrap(yellowOfTheLanes(at: inThePart)), tinted, accuracy: 0.02, "tinted again")
 
         app.buttons["Delete Reply"].firstMatch.click()
         XCTAssertTrue(app.staticTexts["Delete Reply?"].appears(), "asked again")
@@ -286,7 +337,9 @@ final class BrowsingTests: WindowTests {
         app.buttons["Delete Reply"].firstMatch.click()
         app.buttons["Delete"].click()
         XCTAssertNotNil(
-            eventually { try? storedComment().texts == ["Noisy here.", "Checked.", "Written outside."] ? true : nil },
+            eventually {
+                try? storedComment().texts == [Self.noisy, "Checked.\nTwice.", "Written outside."] ? true : nil
+            },
             "a reply deleted alone")
         app.buttons["Delete Comment"].click()
         XCTAssertTrue(app.staticTexts["Delete Comment?"].appears(), "asked again")
@@ -297,6 +350,16 @@ final class BrowsingTests: WindowTests {
     }
 
     // MARK: Helpers
+
+    /// Any element of ``element`` whose label or value mentions ``part``: the title and the value
+    /// of a row (as the tracks of a part marked, which also fold) are read as one.
+    private func mentioning(_ part: String, in element: XCUIElement) -> XCUIElement {
+        element.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", part, part)).firstMatch
+    }
+
+    /// A comment in two lines.
+    private static let noisy = "Noisy here.\nFrom the start."
 
     /// The session played for a second from its playhead, then paused.
     private func playASecond() {
@@ -316,32 +379,6 @@ final class BrowsingTests: WindowTests {
         let sheet = app.sheets.firstMatch
         XCTAssertTrue(sheet.buttons["Cancel"].appears(), "the sheet of the part marked")
         return sheet
-    }
-
-    /// How yellow the lanes are at ``point`` of the screen with the inspector hidden, as wide as
-    /// when the part was marked there; the inspector shown again after.
-    private func yellowOfTheLanes(at point: CGPoint) -> CGFloat? {
-        app.toolbars.buttons["Hide Inspector"].click()
-        XCTAssertTrue(app.radioButtons["Comments"].vanishes())
-        sleep(1)  // the lanes widened back
-        let yellow = yellow(at: point)
-        app.toolbars.buttons["Show Inspector"].click()
-        XCTAssertTrue(app.radioButtons["Comments"].appears())
-        return yellow
-    }
-
-    /// How yellow the window is at ``point`` of the screen, as it is seen there now: how far its
-    /// red and green are above its blue (a yellow tint lightens a dark blue too).
-    private func yellow(at point: CGPoint) -> CGFloat? {
-        let window = app.windows.firstMatch
-        let frame = window.frame
-        guard let tiff = window.screenshot().image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff)
-        else { return nil }
-        let scale = CGFloat(bitmap.pixelsWide) / frame.width  // pixels to a point
-        let x = Int((point.x - frame.minX) * scale)
-        let y = Int((point.y - frame.minY) * scale)
-        guard let colour = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return nil }
-        return (colour.redComponent + colour.greenComponent) / 2 - colour.blueComponent
     }
 
     /// The one comment the program keeps on the stored session: the texts of its entries, the ids

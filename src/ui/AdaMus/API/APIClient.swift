@@ -75,6 +75,12 @@ struct APIClient: Sendable, Equatable {
         try await decoded("api/sessions/\(session)/comments")
     }
 
+    /// A comment of a session: which it is, where it is kept, and where its part lies in the
+    /// files of the session.
+    func excerpt(of comment: Comment.ID, of session: String) async throws -> Excerpt {
+        try await decoded("api/sessions/\(session)/comments/\(comment)/excerpt")
+    }
+
     func add(_ comment: NewComment, to session: String) async throws -> [Comment] {
         try await decoded(
             "api/sessions/\(session)/comments", method: "POST", sending: try Self.encoder.encode(comment))

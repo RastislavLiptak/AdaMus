@@ -59,6 +59,12 @@ final class CommentsModel {
         await changed { try await $0.delete(deletion.entry.id, of: deletion.comment.id, in: $1) }
     }
 
+    /// Which ``comment`` it is, where it is kept, and where its part lies, as the program writes
+    /// it then.
+    func excerpt(of comment: Comment) async throws -> String {
+        try await api.excerpt(of: comment.id, of: session).text
+    }
+
     /// The comments as the program answers ``asked``; false, and why, when it could not.
     @discardableResult
     private func changed(_ asked: (APIClient, String) async throws -> [Comment]) async -> Bool {

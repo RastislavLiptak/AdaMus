@@ -156,6 +156,15 @@ struct TimelineRowTests {
         #expect(TimelineRow.rows(of: groups, folded: ["EEG"]).map(\.top) == [0, 24, 48, 120])
     }
 
+    @Test func aPartMarkedShowsItsTracksInTheirGroupsAndAPartOverEveryTrackEveryTrack() {
+        let marked = MarkedPartTracks.groups(of: groups, under: ["c", "a"])
+        #expect(marked.map(\.title) == ["EEG", "Focus"])
+        #expect(marked.map { $0.tracks.map(\.id) } == [["a"], ["c"]], "in the order of the timeline")
+        #expect(marked.map(\.colour) == [.teal, .purple])
+        #expect(MarkedPartTracks.groups(of: groups, under: ["d"]).map(\.title) == ["Focus"], "no group empty")
+        #expect(MarkedPartTracks.groups(of: groups, under: nil) == groups)
+    }
+
     @Test func aPartLiesOverTheRowsOfItsTracksAndOverEveryRowWhenOverEveryTrack() {
         let rows = TimelineRow.rows(of: groups, folded: [])
         #expect(rows.filter { $0.isUnder(["d", "a"]) }.map(\.id) == ["track:a", "track:d"])
@@ -411,6 +420,60 @@ struct PlaybackTests {
         #expect(!model.following)
         model.played(to: 80)
         #expect(model.scrollX == 0 && model.playhead == 80)
+    }
+
+    @Test func aPartIsPlayedOnlyWhereItIsOverTheMusicAndOnlyThere() throws {
+        let music = AudioTrack(
+            id: "sound", title: "Sound", caption: nil, startS: 20, durationS: 100, rateHz: 1, buckets: 100,
+            level: [])
+        let url = URL(filePath: "/nowhere/sound.wav")
+        let part = try #require(PartPlayer(part: MarkedPart(startS: 10, endS: 50), audio: music, url: url))
+        #expect(part.start == 20 && part.end == 50, "from where the music begins")
+        #expect(part.time == 20)
+        #expect(PartPlayer(part: MarkedPart(startS: 100, endS: 130), audio: music, url: url)?.end == 120)
+        #expect(
+            PartPlayer(part: MarkedPart(startS: 30, endS: 40, tracks: ["sound", "a"]), audio: music, url: url) != nil)
+        #expect(PartPlayer(part: MarkedPart(startS: 30, endS: 40, tracks: ["a"]), audio: music, url: url) == nil)
+        #expect(PartPlayer(part: MarkedPart(startS: 0, endS: 15), audio: music, url: url) == nil, "before it")
+        #expect(PartPlayer(part: MarkedPart(startS: 30, endS: 40), audio: nil, url: nil) == nil, "no music")
+    }
+
+    @Test func aPartPlayedIsWhereItsPlayerIsAndIsPutOnlyWithinIt() {
+        let part = PartPlayer(
+            part: MarkedPart(startS: 40, endS: 50),
+            audio: AudioTrack(
+                id: "sound", title: "Sound", caption: nil, startS: 0, durationS: 200, rateHz: 1, buckets: 200,
+                level: []),
+            url: URL(filePath: "/nowhere/sound.wav"))!
+        defer { part.stop() }
+        part.played(to: 2.5)  // seconds into the part
+        #expect(part.time == 42.5)
+        part.played(to: 10.02)  // the clock of the player, a moment past its end
+        #expect(part.time == 50)
+        part.seek(to: 45)
+        #expect(part.time == 45)
+        part.seek(to: 30)
+        #expect(part.time == 40)
+        part.seek(to: 70)
+        #expect(part.time == 50)
+        part.seek(to: 45)
+        part.ended()
+        #expect(!part.playing && part.time == 50, "at its end, so that Play starts it again")
+        part.togglePlayback()
+        #expect(!part.playing, "nothing loaded to play")
+    }
+
+    @Test func aPartWhoseSoundCannotBeReadSaysWhy() async {
+        let part = PartPlayer(
+            part: MarkedPart(startS: 40, endS: 50),
+            audio: AudioTrack(
+                id: "sound", title: "Sound", caption: nil, startS: 0, durationS: 200, rateHz: 1, buckets: 200,
+                level: []),
+            url: URL(filePath: "/nowhere/sound.wav"))!
+        defer { part.stop() }
+        #expect(part.problem == nil)
+        await part.load()
+        #expect(part.problem != nil)
     }
 
     @Test func aPlayheadOutOfViewAtPlayIsNotFollowedEvenOnceItComesIntoView() {
