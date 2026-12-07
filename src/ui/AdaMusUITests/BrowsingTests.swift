@@ -445,11 +445,13 @@ final class BrowsingTests: WindowTests {
 
     /// A point of the screen, to be clicked there.
     /// Whether the tracks were scrolled ``by`` (up when more than 0) in the column of the names
-    /// of the tracks, at the middle of the window, until ``element`` could be clicked.
+    /// of the tracks, at the middle of the window, until ``element`` could be clicked: whole in
+    /// the window, as a click lands in its middle, which an element at its edge may not show.
     private func scrolled(to element: XCUIElement, from: XCUIElement, by delta: CGFloat) -> Bool {
-        let names = CGPoint(x: from.frame.midX, y: app.windows.firstMatch.frame.midY)
+        let window = app.windows.firstMatch
+        let names = CGPoint(x: from.frame.midX, y: window.frame.midY)
         return eventually { () -> Bool? in
-            if element.isHittable { return true }
+            if element.isHittable && window.frame.contains(element.frame) { return true }
             onTheScreen(names).scroll(byDeltaX: 0, deltaY: delta)
             return nil
         } ?? false
