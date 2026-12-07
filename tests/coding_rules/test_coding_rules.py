@@ -109,11 +109,16 @@ class TestEveryFile:
 
     def test_module_level_names_are_constants_types_or_the_logger(self, path):
         """No state lives at module level; but for what a process that parallel spawns is
-        handed when it starts, which lives there for as long as that process."""
+        handed when it starts, which lives there for as long as that process, and the
+        environment of the process, set for the libraries it loads."""
         for node in TREES[path].body:
             if isinstance(node, ast.Assign | ast.AnnAssign):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 for target in targets:
+                    if isinstance(target, ast.Subscript) and ast.unparse(target.value) == (
+                        "os.environ"
+                    ):
+                        continue
                     for name in (n.id for n in ast.walk(target) if isinstance(n, ast.Name)):
                         constant_like = name.strip("_").isupper() or name.startswith("__")
                         type_alias = name[0].isupper()

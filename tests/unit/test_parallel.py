@@ -3,6 +3,8 @@
 import multiprocessing
 import os
 import signal
+import subprocess
+import sys
 import time
 
 import pytest
@@ -113,3 +115,29 @@ def test_an_interruption_ends_the_work_and_its_processes_at_once():
         signal.signal(signal.SIGALRM, before)
     assert time.monotonic() - began < LONG_WORK_S / 2
     assert multiprocessing.active_children() == []
+
+
+THREADS = """
+import os, subprocess, numpy
+def threads():
+    listed = subprocess.run(["ps", "-M", "-p", str(os.getpid())], capture_output=True, text=True)
+    return len(listed.stdout.splitlines())
+before = threads()
+import adamus, scipy.fft
+scipy.fft.rfft(numpy.ones(64))
+print(before, threads())
+"""
+
+
+def test_a_fourier_transform_leaves_no_threads_for_a_fork_to_wait_for():
+    """scipy's transforms (ducc0) stop the threads of their pool before every fork, and one that
+    misses the call never ends: a pool of spawned processes, which forks once for each, hung the
+    tests now and then. Here, as in a process of the app, nothing has set how many threads."""
+    unset = {
+        k: v for k, v in os.environ.items() if k not in ("DUCC0_NUM_THREADS", "OMP_NUM_THREADS")
+    }
+    run = subprocess.run(
+        [sys.executable, "-c", THREADS], env=unset, capture_output=True, text=True, check=True
+    )
+    before, after = run.stdout.split()
+    assert after == before
