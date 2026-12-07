@@ -8,9 +8,16 @@ a number increased, a call left out. The tests that run the changed line are
 run against the mutant. When they all pass, the mutant survived: no test
 checks what that line does.
 
+Every run tests every mutant: nothing an earlier run found is taken for still
+holding.
+
 How a run stays correct and quiet:
 - The repository is never changed. Every worker tests a private copy of the
   source folder, put in front of the installed one on the import path.
+- The tests of a mutant may delete more than their own files (once, all the
+  copies of the source folder went): each copy is compared with the source
+  folder before and after each mutant, and made anew when it changed; the
+  mutant whose tests changed it is named and tested again.
 - Every mutant is tested by a fresh Python process. A process that crashes
   ends with an exit code instead of a crash report of the operating system.
 - A process that takes too long, or more memory than MEMORY_GROWTH times what
@@ -23,18 +30,18 @@ How a run stays correct and quiet:
   caught. Like the program, the tool runs on macOS: it reads the memory of a
   process from the system's libproc. It also runs on Linux, as on a computing
   cluster, where /proc tells the memory.
-- A mutant inside a function is tested first by the tests that run its line,
-  the quickest first, so that one that is caught is caught soon. One that
-  survives them is tested by every test of their files: a test that does not
-  run the line may still check what it did.
+- A mutant inside a function is tested by the tests that run its line. A line
+  a fixture shared by several tests runs as it is set up (of a module, of the
+  session) is run by every test that uses it: each of them may check what it
+  made, though only the first sets it up.
 - A mutant in code that runs when a module is imported changes what the names
   it binds hold (a constant, the default of an argument, an attribute of a
   class): it is tested first by the tests that run the lines that use those
   names, or the names they are handed on to at import (a constant made of
-  others, the default of an argument), then by every test of their files and
-  of the test files that name them. One that binds no name, or whose names no
-  test uses, is tested by every test file, each in a process of its own: all
-  the tests in one process would take more memory than any file alone.
+  others, the default of an argument), then by every test of the test files
+  that name them. One that binds no name, or whose names no test uses, is
+  tested by every test file, each in a process of its own: all the tests in
+  one process would take more memory than any file alone.
 
 Not mutated: this tool (its tests run whole mutation runs, minutes for one mutant), and the
 app (src/ui), which its own tests check.
@@ -43,6 +50,8 @@ app (src/ui), which its own tests check.
 import argparse
 import ast
 import ctypes
+import dataclasses
+import hashlib
 import json
 import math
 import os
@@ -61,6 +70,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from adamus import parallel
 
 RUN_TESTS = "--run-tests"  # internal: this process runs pytest against one mutant
@@ -74,12 +85,18 @@ NO_TESTS_COLLECTED = 5  # exit code of pytest
 TEMPORARY = "temporary"  # the folder of the temporary files of the tests, in the work folder
 RUNS = "runs"  # the folder of the temporary folders of pytest, one for each worker, in it too
 TIMES_FILE = "MUTATION_TEST_TIMES"  # the variable naming where a run writes how long each test took
+# and which shared fixtures each test uses (FIXTURES, a property pytest hands on with the test)
+FIXTURES = "mutation_shared_fixtures"
+# A context of coverage that names a shared fixture as it is set up, not a test: "fixture:<id>".
+FIXTURE = "fixture:"
+FUNCTION_SCOPE = "function"  # a fixture of this scope is set up for each test, by that test
 # A process a test starts (a program, a pool of workers) is measured too, as run by that test:
 # the variable naming the configuration of coverage for such processes, and the one naming the
 # test that runs, which that configuration reads when a process starts.
 CHILD_COVERAGE, RUNNING_TEST = "MUTATION_CHILD_COVERAGE", "MUTATION_RUNNING_TEST"
 KILLED, SURVIVED, TIMEOUT, NOT_RUN = "killed", "survived", "timeout", "no test runs this line"
 TOO_LARGE = "too large"
+CHANGED_COPY = "The tests changed the source folder they ran in"  # said of a mutant, as it is
 # A test process of one mutant may take this many times the memory its test files take
 # unchanged, alone (measured before the first mutant), so that only a mutant that grows is stopped.
 MEMORY_GROWTH = 2
@@ -132,10 +149,12 @@ class Project:
 class Mutant:
     file: Path  # relative to the source folder
     lines: range  # the lines of the statement that was changed
+    line: int  # the line of what was changed
     change: str  # e.g. "< became <="
     text: str  # the whole file with the change made
     runs_at_import: bool  # not inside a function: it runs when the module is imported
     names: tuple[str, ...] = ()  # what it changes, when it runs at import: _names_at_import
+    code: str = ""  # the text of its line in the file, without the spaces around it
 
 
 ADAMUS = Project(
@@ -300,6 +319,7 @@ def _gives_none(node: ast.Return) -> bool:
 def mutants_of(path: Path, source: Path) -> list[Mutant]:
     """Every mutant of one source file."""
     text = path.read_text(encoding="utf-8")
+    lines = text.splitlines()
     tree = ast.parse(text)
     places = _places(tree)
     names = _names_at_import(tree)
@@ -308,6 +328,7 @@ def mutants_of(path: Path, source: Path) -> list[Mutant]:
         if id(node) not in places:
             continue
         statement, in_function = places[id(node)]
+        line = getattr(node, "lineno", statement.lineno)
         for number, (name, _) in enumerate(_changes(node)):
             copy = ast.parse(text)  # a fresh tree: its nodes come in the same order
             target = list(ast.walk(copy))[position]
@@ -317,10 +338,12 @@ def mutants_of(path: Path, source: Path) -> list[Mutant]:
                 Mutant(
                     file=path.relative_to(source),
                     lines=range(statement.lineno, statement.end_lineno + 1),
+                    line=line,
                     change=name,
                     text=ast.unparse(ast.fix_missing_locations(copy)),
                     runs_at_import=not in_function,
                     names=() if in_function else names.get(id(statement), ()),
+                    code=lines[line - 1].strip(),
                 )
             )
     return mutants
@@ -331,10 +354,44 @@ def mutants_of(path: Path, source: Path) -> list[Mutant]:
 
 def pytest_runtest_setup(item: Any) -> None:
     """A hook of pytest, loaded by the run that measures which tests run which line: the
-    processes the test starts are measured as run by it."""
+    processes the test starts are measured as run by it, and the shared fixtures it uses are
+    handed on with its reports (_TestRecord)."""
     if CHILD_COVERAGE in os.environ:
         os.environ[RUNNING_TEST] = item.nodeid
         os.environ["COVERAGE_PROCESS_START"] = os.environ[CHILD_COVERAGE]
+        definitions = item._fixtureinfo.name2fixturedefs  # pytest tells it no other way
+        shared = {
+            fixture_of(definition)
+            for name in item.fixturenames
+            for definition in definitions.get(name, ())
+            if definition.scope != FUNCTION_SCOPE
+        }
+        item.user_properties.append((FIXTURES, sorted(shared)))
+
+
+def fixture_of(definition: Any) -> str:
+    """The context of coverage a shared fixture is set up in."""
+    return f"{FIXTURE}{definition.baseid}::{definition.argname}"
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_fixture_setup(fixturedef: Any) -> Any:
+    """A hook of pytest, loaded by the run that measures which tests run which line: what a
+    shared fixture runs as it is set up is measured as run by the fixture, not by the test
+    that happens to set it up first; the processes it starts too."""
+    import coverage
+
+    measuring = coverage.Coverage.current()
+    if CHILD_COVERAGE not in os.environ or fixturedef.scope == FUNCTION_SCOPE or not measuring:
+        return (yield)
+    context, test = fixture_of(fixturedef), os.environ.get(RUNNING_TEST, "")
+    before = measuring.switch_context(context)
+    os.environ[RUNNING_TEST] = context
+    try:
+        return (yield)
+    finally:
+        os.environ[RUNNING_TEST] = test
+        measuring.switch_context(before or "")
 
 
 def _child_coverage(project: Project, data_file: Path) -> list[str]:
@@ -346,18 +403,24 @@ def _child_coverage(project: Project, data_file: Path) -> list[str]:
     ]  # fmt: skip
 
 
-class _TestTimes:
-    """A pytest plugin: writes how long each test took, in seconds, to the file ``path``."""
+class _TestRecord:
+    """A pytest plugin: writes how long each test took, in seconds, and the shared fixtures
+    each uses, to the file ``path``."""
 
     def __init__(self, path: str) -> None:
         self.path = path
         self.seconds: dict[str, float] = {}
+        self.fixtures: dict[str, list[str]] = {}
 
     def pytest_runtest_logreport(self, report: Any) -> None:
         self.seconds[report.nodeid] = self.seconds.get(report.nodeid, 0.0) + report.duration
+        for name, value in report.user_properties:
+            if name == FIXTURES:
+                self.fixtures[report.nodeid] = value
 
     def pytest_sessionfinish(self) -> None:
-        Path(self.path).write_text(json.dumps(self.seconds), encoding="utf-8")
+        record = {"seconds": self.seconds, "fixtures": self.fixtures}
+        Path(self.path).write_text(json.dumps(record), encoding="utf-8")
 
 
 def run_tests_quietly(pytest_arguments: list[str]) -> int:
@@ -365,15 +428,15 @@ def run_tests_quietly(pytest_arguments: list[str]) -> int:
 
     Without this, every crash of a mutant would open a crash report window.
     """
-    import pytest
-
     libc = ctypes.CDLL(None)
     libc.signal.argtypes = [ctypes.c_int, ctypes.c_void_p]
     libc.signal.restype = ctypes.c_void_p
     for name in CRASH_SIGNALS:
         libc.signal(getattr(signal, name), ctypes.cast(libc._exit, ctypes.c_void_p))
-    times = os.environ.get(TIMES_FILE)
-    return int(pytest.main(pytest_arguments, plugins=[_TestTimes(times)] if times else []))
+    plugins: list[object] = []
+    if TIMES_FILE in os.environ:
+        plugins.append(_TestRecord(os.environ[TIMES_FILE]))
+    return int(pytest.main(pytest_arguments, plugins=plugins))
 
 
 def _environment(source: Path, work: Path, **more: str) -> dict[str, str]:
@@ -390,9 +453,12 @@ def _environment(source: Path, work: Path, **more: str) -> dict[str, str]:
     }  # fmt: skip
 
 
-def test_of(context: str) -> str:
-    """The test a context of coverage names, with the phase it was in: "tests/x.py::test_y|run"."""
-    return context.rsplit("|", 1)[0]
+def tests_of(context: str, users: dict[str, set[str]]) -> set[str]:
+    """The tests a context of coverage stands for: the test it names, with the phase it was in
+    ("tests/x.py::test_y|run"), or every test that uses the shared fixture it names."""
+    if context.startswith(FIXTURE):
+        return users.get(context, set())
+    return {context.rsplit("|", 1)[0]}
 
 
 def tests_of_each_line(
@@ -409,7 +475,9 @@ def tests_of_each_line(
         sys.executable, str(Path(__file__).resolve()), RUN_TESTS, "-q",
         "-p", "no:cacheprovider", f"--cov={project.package}", "--cov-context=test",
         "--cov-branch", "--cov-report=", "--cov-fail-under=0",
-        "-p", Path(__file__).stem,  # pytest_runtest_setup: the processes the tests start
+        # pytest_runtest_setup, pytest_fixture_setup: the processes the tests start, and what
+        # the shared fixtures run
+        "-p", Path(__file__).stem,
         # Half the processes of the computer: the programs and pools the tests start are
         # measured too, and slower so; with a test on every core, a test that waits for its
         # program ran out of time.
@@ -437,18 +505,22 @@ def tests_of_each_line(
         print(run.stdout[-SHOWN_OUTPUT:])
         print(run.stderr[-SHOWN_OUTPUT:])
         raise SystemExit("the tests must pass before mutation testing")
+    record = json.loads(times_file.read_text(encoding="utf-8"))
+    users: dict[str, set[str]] = {}
+    for test, fixtures in record["fixtures"].items():
+        for fixture in fixtures:
+            users.setdefault(fixture, set()).add(test)
     data = _measured(data_file)
     tests: dict[Path, dict[int, set[str]]] = {}
     for measured in data.measured_files():
         if project.source.resolve() in Path(measured).resolve().parents:
             file = Path(measured).resolve().relative_to(project.source.resolve())
             tests[file] = {
-                line: {test_of(context) for context in contexts if context}
+                line: {test for context in contexts if context for test in tests_of(context, users)}
                 for line, contexts in data.contexts_by_lineno(measured).items()
             }
-    times = json.loads(times_file.read_text(encoding="utf-8"))
-    _check_found(project, sorted(times), work)
-    return tests, times, seconds
+    _check_found(project, sorted(record["seconds"]), work)
+    return tests, record["seconds"], seconds
 
 
 def _measured(data_file: Path) -> Any:
@@ -594,58 +666,123 @@ def _resident_memory(pid: int) -> int:
 def try_all(
     project: Project, mutants: list[Mutant], workers: int, work: Path
 ) -> list[tuple[Mutant, str]]:
+    """What each mutant is."""
+    print("The tests run once, to see which run each line ...", flush=True)
     tests, times, seconds = tests_of_each_line(project, work)
-    uses, files = uses_of_names(project), test_files(project)
+    files = test_files(project)
     copies: queue.Queue[Path] = queue.Queue()
     for number in range(workers):
         copy = work / f"worker{number}"
-        shutil.copytree(project.source, copy, ignore=shutil.ignore_patterns("__pycache__"))
+        _copy_source(project, copy)
         copies.put(copy)
+    print("Each test file alone, to see the memory it takes ...", flush=True)
     memory = memory_of_test_files(project, sorted(files), copies, workers)
     largest = max(memory.values()) / parallel.GIGABYTE
     print(
         f"The tests take {seconds:.0f} s, a test file alone {largest:.1f} GB at the most."
-        f" Testing {len(mutants)} mutants ...",
+        f" {len(mutants)} mutants ...",
         flush=True,
     )
-    # All the memory the system does not need, as the tests take it (parallel.processes_for).
-    budget = MemoryBudget(
-        int(parallel.memory_of_the_computer() * (1 - parallel.SYSTEM_MEMORY_SHARE))
-    )
-    done = []
+    run = _Run(
+        project, tests, times, uses_of_names(project), files, memory, copies, len(mutants),
+        # All the memory the system does not need, as the tests take it (processes_for).
+        MemoryBudget(int(parallel.memory_of_the_computer() * (1 - parallel.SYSTEM_MEMORY_SHARE))),
+        _contents(project.source),
+    )  # fmt: skip
+    with ThreadPoolExecutor(workers) as pool:
+        return list(pool.map(run.verdict, mutants))
 
-    def verdict(mutant: Mutant) -> tuple[Mutant, str]:
-        lines = tests.get(mutant.file, {})
-        own = {test for line in mutant.lines for test in lines.get(line, ())}
-        rounds = [
-            sorted(own, key=lambda test: (times.get(test, 0.0), test)),
-            sorted({test.split("::")[0] for test in own}),  # if it survived the first
-        ]
-        if mutant.runs_at_import:
-            rounds = rounds_at_import(mutant, tests, times, uses, files)
-        result = NOT_RUN
-        if own or mutant.runs_at_import:
-            copy = copies.get()
-            try:
-                for selected in rounds:
-                    taken = memory_taken(selected, memory)
-                    reserved = budget.take(taken)
-                    try:
-                        allowed = limit(selected, times), MEMORY_GROWTH * taken
-                        result = try_mutant(project, mutant, copy, selected, allowed)
-                    finally:
-                        budget.give_back(reserved)
-                    if result != SURVIVED:
-                        break
-            finally:
-                copies.put(copy)
-        done.append(result)
-        if len(done) % 100 == 0:
-            print(f"  {len(done)} of {len(mutants)}, {done.count(KILLED)} killed", flush=True)
+
+@dataclass
+class _Run:
+    """The mutants of one run, tested side by side, each in a copy of the source folder."""
+
+    project: Project
+    tests: dict[Path, dict[int, set[str]]]  # which tests run each line (tests_of_each_line)
+    times: dict[str, float]  # how long each test took
+    uses: "Uses"
+    files: dict[str, str]  # the test files, and their texts
+    memory: dict[str, int]  # what each test file takes, alone
+    copies: queue.Queue[Path]
+    total: int  # mutants in the run
+    budget: "MemoryBudget"
+    pristine: dict[str, str]  # what a copy of the source folder holds (_contents)
+    done: list[str] = dataclasses.field(default_factory=list[str])
+    # held while a verdict is counted and told: the workers end their mutants side by side
+    counting: threading.Lock = dataclasses.field(default_factory=threading.Lock)
+
+    def verdict(self, mutant: Mutant) -> tuple[Mutant, str]:
+        rounds = self.rounds_of(mutant)
+        result = self.tested(mutant, rounds) if rounds else NOT_RUN
+        with self.counting:
+            self.done.append(result)
+            if len(self.done) % 100 == 0:
+                killed = self.done.count(KILLED)
+                print(f"  {len(self.done)} of {self.total}, {killed} killed", flush=True)
         return mutant, result
 
-    with ThreadPoolExecutor(workers) as pool:
-        return list(pool.map(verdict, mutants))
+    def rounds_of(self, mutant: Mutant) -> list[list[str]]:
+        """The tests that run a mutant, round after round, each round in a process of its own,
+        the quickest first."""
+
+        def order(test: str) -> tuple[float, str]:
+            return self.times.get(test, 0.0), test
+
+        if mutant.runs_at_import:
+            return rounds_at_import(mutant, self.tests, order, self.uses, self.files)
+        lines = self.tests.get(mutant.file, {})
+        own = {test for line in mutant.lines for test in lines.get(line, ())}
+        return [sorted(own, key=order)] if own else []
+
+    def tested(self, mutant: Mutant, rounds: list[list[str]]) -> str:
+        """Test the mutant in a copy of the source folder that holds what the source folder
+        does. Should the copy have changed by the end (the tests of a mutant deleted files
+        outside their temporary folders, this one's or one tested beside it), the verdict may
+        be that of a broken copy: the copy is made anew and the mutant tested again, once."""
+        copy = self.copies.get()
+        try:
+            if _contents(copy) != self.pristine:  # changed by a mutant tested beside it
+                _copy_source(self.project, copy)
+            result = self._tested_in(copy, mutant, rounds)
+            if _contents(copy) != self.pristine:
+                print(f"  {CHANGED_COPY}: {mutant.file}:{mutant.line} {mutant.change}",
+                      flush=True)  # fmt: skip
+                _copy_source(self.project, copy)
+                result = self._tested_in(copy, mutant, rounds)
+                if _contents(copy) != self.pristine:
+                    print(f"  {CHANGED_COPY} again: {mutant.file}:{mutant.line}", flush=True)
+                    _copy_source(self.project, copy)
+        finally:
+            self.copies.put(copy)
+        return result
+
+    def _tested_in(self, copy: Path, mutant: Mutant, rounds: list[list[str]]) -> str:
+        for selected in rounds:
+            taken = memory_taken(selected, self.memory)
+            reserved = self.budget.take(taken)
+            try:
+                allowed = limit(selected, self.times), MEMORY_GROWTH * taken
+                result = try_mutant(self.project, mutant, copy, selected, allowed)
+            finally:
+                self.budget.give_back(reserved)
+            if result != SURVIVED:
+                return result
+        return SURVIVED
+
+
+def _contents(folder: Path) -> dict[str, str]:
+    """Every file in ``folder`` but what Python caches of its own, with its digest."""
+    return {
+        str(path.relative_to(folder)): _digest(path.read_bytes())
+        for path in sorted(folder.rglob("*"))
+        if path.is_file() and "__pycache__" not in path.parts
+    }
+
+
+def _copy_source(project: Project, copy: Path) -> None:
+    """``copy`` made anew: the source folder, without what Python caches of its own."""
+    shutil.rmtree(copy, ignore_errors=True)
+    shutil.copytree(project.source, copy, ignore=shutil.ignore_patterns("__pycache__"))
 
 
 def limit(selected: list[str], times: dict[str, float]) -> float:
@@ -712,6 +849,10 @@ def memory_of_test_files(
 
     with ThreadPoolExecutor(workers) as pool:
         return dict(pool.map(measured, files))
+
+
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 Line = tuple[Path, int]  # a file of the package, relative to the source folder, and a line of it
@@ -794,15 +935,14 @@ def test_files(project: Project) -> dict[str, str]:
 def rounds_at_import(
     mutant: Mutant,
     tests: dict[Path, dict[int, set[str]]],
-    times: dict[str, float],
+    order: Callable[[str], Any],
     uses: Uses,
     files: dict[str, str],
 ) -> list[list[str]]:
     """The tests a mutant in code that runs at import is tested by, round after round, each
     round in a process of its own: those that run the lines what its names hold goes to,
-    file by file,
-    the quickest first; then every test of their files and of those that name them; every
-    test file when there are none."""
+    file by file, in the ``order`` of the tests; then every test of the test files that name
+    them; every test file when there are none."""
     own: dict[str, list[str]] = {}
     for file, line in uses.reached(mutant.names):
         for test in tests.get(file, {}).get(line, ()):
@@ -811,22 +951,19 @@ def rounds_at_import(
     named = {file for file, text in files.items() if any(word.search(text) for word in words)}
     if not own and not named:
         return [[file] for file in files]
-
-    def quick(test: str) -> tuple[float, str]:
-        return times.get(test, 0.0), test
-
     first = sorted(
-        (sorted(set(group), key=quick) for group in own.values()), key=lambda r: quick(r[0])
+        (sorted(set(group), key=order) for group in own.values()), key=lambda r: order(r[0])
     )
-    return [*first, *([file] for file in sorted(set(own) | named))]
+    return [*first, *([file] for file in sorted(named))]
 
 
 # --- Report -------------------------------------------------------------------
 
 
 def report(project: Project, results: list[tuple[Mutant, str]]) -> None:
+    """How many mutants were caught, and the survivors and stopped ones, file by file."""
     verdicts = [result for _, result in results]
-    caught = verdicts.count(KILLED) + verdicts.count(TIMEOUT) + verdicts.count(TOO_LARGE)
+    killed = verdicts.count(KILLED) + verdicts.count(TIMEOUT) + verdicts.count(TOO_LARGE)
     print()
     print(f"Mutants     {len(results)}")
     print(f"Killed      {verdicts.count(KILLED)}")
@@ -835,23 +972,22 @@ def report(project: Project, results: list[tuple[Mutant, str]]) -> None:
     print(f"Survived    {verdicts.count(SURVIVED)}")
     print(f"Not tested  {verdicts.count(NOT_RUN)}  (no test runs the line)")
     if results:
-        print(f"Score       {100 * caught / len(results):.1f} %")
+        print(f"Score       {100 * killed / len(results):.1f} %")
     # A stopped mutant counts as caught, but a busy computer may have slowed down a test
     # that would have passed: it is listed too, to be looked at.
     listed = [(mutant, result) for mutant, result in results if result in NOTES]
-    shown_file, lines = None, []
-    for mutant, result in sorted(listed, key=lambda item: (item[0].file, item[0].lines[0])):
+    shown_file = None
+    for mutant, result in sorted(listed, key=lambda item: (item[0].file, item[0].line)):
         if mutant.file != shown_file:
             shown_file = mutant.file
-            lines = (project.source / mutant.file).read_text(encoding="utf-8").splitlines()
             print()
             print(project.source.relative_to(project.root) / mutant.file)
-        line = mutant.lines[0]
-        print(f"  {line:4d}  {mutant.change}{NOTES[result]}")
-        print(f"        {lines[line - 1].strip()}")
+        print(f"  {mutant.line:4d}  {mutant.change}{NOTES[result]}")
+        print(f"        {mutant.code}")
 
 
 def run(project: Project, files: list[Path], workers: int) -> list[tuple[Mutant, str]]:
+    """Mutation testing of the ``files`` of the project."""
     mutants = [mutant for file in sorted(files) for mutant in mutants_of(file, project.source)]
     with tempfile.TemporaryDirectory() as work:
         results = try_all(project, mutants, workers, Path(work))

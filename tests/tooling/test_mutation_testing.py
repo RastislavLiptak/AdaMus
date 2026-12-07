@@ -489,6 +489,50 @@ def test_the_files_the_tests_of_a_mutant_wrote_are_gone_before_the_next_is_teste
     assert verdicts[(10, "< became <=")] == verdicts[(10, "3 became 4")] == SURVIVED
 
 
+def test_a_copy_of_the_source_the_tests_of_a_mutant_broke_is_made_anew(tiny_project, capsys):
+    """The tests of a mutant once deleted files outside their temporary folders, among them
+    the copies of the source folder: every mutant tested later in such a copy failed to import
+    and counted as caught. The mutant is named, and the mutants after it are tested in whole
+    copies, so that those whose tests pass survive."""
+    package = tiny_project.source / "tiny"
+    (package / "other.py").write_text("def positive(value):\n    return value > 0\n")
+    tests = tiny_project.root / "tests"
+    (tests / "test_other.py").write_text(
+        "from tiny.other import positive\n\n\ndef test_positive():\n    assert positive(5)\n"
+    )
+    (tests / "test_numbers.py").write_text(
+        textwrap.dedent(
+            """
+            from pathlib import Path
+
+            import tiny.numbers
+            from tiny.numbers import clipped, is_small
+
+
+            def test_clipped():
+                assert clipped(5) == 5 and clipped(50) == 10
+
+
+            def test_is_small():
+                if is_small(3):  # the mutant "< became <=": its tests break the copy
+                    (Path(tiny.numbers.__file__).parent / "other.py").unlink()
+                assert is_small(1) and not is_small(7)
+            """
+        )
+    )
+    results = mutation_testing.run(
+        tiny_project, [package / "numbers.py", package / "other.py"], workers=1
+    )
+    verdicts = {(str(mutant.file), mutant.change): verdict for mutant, verdict in results}
+    assert verdicts[("tiny/numbers.py", "< became <=")] == SURVIVED
+    # Tested after it, in a whole copy: no test looks at 0 itself.
+    assert verdicts[("tiny/other.py", "> became >=")] == SURVIVED
+    assert verdicts[("tiny/other.py", "0 became 1")] == SURVIVED
+    said = capsys.readouterr().out
+    assert f"{mutation_testing.CHANGED_COPY}: tiny/numbers.py:10 < became <=" in said
+    assert (package / "other.py").is_file()  # the project itself was not touched
+
+
 def test_a_mutant_may_take_twice_the_memory_its_largest_test_file_takes_unchanged(tiny_project):
     """A test file that itself holds 300 MB is not taken for a mutant that grows: what each file
     takes is measured, alone and unchanged, as the tests of a mutant are run."""
@@ -576,7 +620,7 @@ def test_the_slow_kinds_of_test_are_left_out():
 
 class TestWhichTestsRunAMutant:
     """A mutant inside a function is tried by the tests that run its line, the quickest
-    first; one that survives them is tried by every test of their files."""
+    first, also by those that use a shared fixture that runs it."""
 
     @staticmethod
     def project_with(tiny_project, tests):
@@ -620,24 +664,28 @@ class TestWhichTestsRunAMutant:
         assert ran.count("slow") == 2
         assert ran.count("quick") == 2 + len(results)
 
-    def test_a_survivor_of_the_tests_of_its_line_is_tried_by_the_rest_of_their_file(
-        self, tiny_project
-    ):
-        """The second test never runs the line, but it checks what the first one kept."""
+    def test_a_line_a_shared_fixture_runs_is_tested_by_every_test_that_uses_it(self, tiny_project):
+        """The first test sets the fixture up and checks nothing; the second checks what it
+        made, and never runs the line itself."""
         results = self.project_with(
             tiny_project,
             """
+            import pytest
+
             from tiny.numbers import double
 
-            KEPT = []
+
+            @pytest.fixture(scope="module")
+            def doubled():
+                return double(3)
 
 
-            def test_keeps_a_double():
-                KEPT.append(double(3))
+            def test_sets_it_up(doubled):
+                pass
 
 
-            def test_the_double_kept():
-                assert KEPT == [6]
+            def test_checks_it(doubled):
+                assert doubled == 6
             """,
         )
         assert {verdict for _, verdict in results} == {KILLED}

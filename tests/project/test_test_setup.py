@@ -1,5 +1,8 @@
-"""How the test run itself is set up: the folder it runs in and the models it needs."""
+"""How the test run itself is set up: the folder it runs in, the models it needs, and what
+every process of the tests waits for as it starts."""
 
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -54,3 +57,14 @@ def test_reference_values_need_the_model_they_were_computed_with(tmp_path):
     with pytest.raises(pytest.fail.Exception) as failed:
         require_reference_model(other)
     assert str(failed.value) == f"{other} {OTHER_MODEL}"
+
+
+def test_a_process_of_the_tests_starts_without_torch():
+    """What every test imports (the shared fixtures and their helpers) leaves out torch, which
+    only separating a song needs: it takes a second to import, and a mutation run starts a
+    process of the tests for every mutant."""
+    imported = "import sys, tests.conftest; print('torch' in sys.modules)"
+    run = subprocess.run(
+        [sys.executable, "-c", imported], cwd=ROOT, capture_output=True, text=True, check=True
+    )
+    assert run.stdout.strip() == "False"

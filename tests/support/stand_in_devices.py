@@ -1,6 +1,7 @@
 """Stand-ins for what a session talks to: EEG source, music, clock, stop request."""
 
 import shutil
+from functools import cache
 from pathlib import Path
 
 import numpy as np
@@ -20,7 +21,6 @@ from tests.support.stand_in_songs import ARTIST, SONG, place_song
 from tests.support.synthetic_songs import STEMS
 
 MUSE_2 = 38  # BrainFlow board id
-REST = rest_of(stand_in_songs.analysis())  # how the stand-in song plays at rest
 MAKEUP = 1.25  # how much its bed is raised at rest
 BASS = 1.1  # and how much the bass of that bed
 NUDGE_S = 1e-6  # every reading of the stand-in clock moves it on by this much
@@ -30,6 +30,13 @@ TONE = 0.25  # the peak of each stem of the stand-in music at a gain of 1
 
 
 TV, SPEAKERS = "TV", "MacBook Pro Speakers"  # the audio outputs of the stand-in Mac
+
+
+@cache
+def rest_of_song() -> dict[str, float]:
+    """How the stand-in song plays at rest: worked out by the first test that asks, as the
+    analysis takes a second, which every process of the tests would wait for otherwise."""
+    return rest_of(stand_in_songs.analysis())
 
 
 class StandInClock:
@@ -156,7 +163,7 @@ class StandInMusic:
 
     @property
     def rest(self) -> dict[str, float]:
-        return REST
+        return rest_of_song()
 
     @property
     def makeup(self) -> float:
@@ -206,7 +213,7 @@ class StandInMusic:
         rows, at_rest = [], []
         for row in range(round(seconds * METER_HZ)):
             state = [s for at, s in self._switched if at <= row / METER_HZ][-1]
-            gains = [gain_of(name, state, REST) for name in STEMS]  # the stand-in song's
+            gains = [gain_of(name, state, rest_of_song()) for name in STEMS]  # the stand-in song's
             rows.append([value for gain in gains for value in (-TONE * gain, TONE * gain, gain)])
             at_rest.append(1.0 - direct_in(state))
         np.array(rows, dtype=np.float32).tofile(self.stems)

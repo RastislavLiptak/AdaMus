@@ -9,7 +9,14 @@ from adamus import constants as c
 from adamus.realtime.filters import FilterChain
 from adamus.realtime.occlusion import transmission
 from adamus.realtime.presence import presence_cut
-from adamus.realtime.rest_effects import BASS_HZ, RestEffects, bass_shelf, direct_in, makeup_gains
+from adamus.realtime.rest_effects import (
+    BASS_HZ,
+    RestEffects,
+    bass_band,
+    bass_shelf,
+    direct_in,
+    makeup_gains,
+)
 from adamus.song_library import CHANNELS, FULL_SCALE
 from tests.support.filter_sounds import (
     RATE,
@@ -96,6 +103,18 @@ def test_the_bass_shelf_scales_what_lies_under_its_corner_and_keeps_what_lies_ov
     assert raised_db(40.0, 2.0) == pytest.approx(6.02, abs=0.1)
     sound = noise()
     assert np.abs(FilterChain([bass_shelf(RATE, 1.0)])(sound) - sound).max() < 1e-12
+
+
+def test_the_bass_of_a_bed_is_what_lies_under_bass_hz():
+    """Measured through a Linkwitz-Riley low pass of the fourth order: the bass whole, half as
+    loud in amplitude at BASS_HZ (-6 dB), and two octaves over it 48 dB under."""
+
+    def passed_db(hz: float) -> float:
+        return level_db(FilterChain(bass_band(RATE))(tone(hz))) - level_db(tone(hz))
+
+    assert passed_db(BASS_HZ / 4) == pytest.approx(0.0, abs=0.1)
+    assert passed_db(BASS_HZ) == pytest.approx(-6.02, abs=0.1)
+    assert passed_db(4 * BASS_HZ) == pytest.approx(-48.2, abs=0.5)
 
 
 def test_the_makeup_gain_keeps_the_bed_at_rest_as_loud_as_without_the_effects():

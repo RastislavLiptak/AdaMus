@@ -296,6 +296,19 @@ class TestMusicFollowing:
         assert middles[0] == pytest.approx(metrics.SPECTRUM_FRAMES / 2 / RATE)
         assert np.diff(middles) == pytest.approx(metrics.FRAME_HOP / RATE)
 
+    def test_brightness_needs_a_whole_frame_and_not_loudness(self):
+        """A frame of the tone is measured once it is all there, and a tone just loud enough
+        to be heard, 1 dB over SILENCE_DB, is as bright as at full scale."""
+        times = np.arange(metrics.SPECTRUM_FRAMES) / RATE
+        whole = np.sin(2 * np.pi * BRIGHT_HZ * times)
+        for sound in (whole[:-1], np.empty(0)):
+            assert [len(found) for found in metrics.brightness(sound, RATE)] == [0, 0]
+        bright, middles = metrics.brightness(whole, RATE)
+        assert bright == pytest.approx([BRIGHT_HZ], rel=0.01) and len(middles) == 1
+        heard = np.sqrt(2) * 10 ** ((metrics.SILENCE_DB + 1) / 20)  # its power, 1 dB over
+        quiet, _ = metrics.brightness(heard * whole, RATE)
+        assert quiet == pytest.approx(bright)
+
     def test_brightness_changes_over_a_second(self):
         """Dull for two seconds, then bright: half a second before the change all dull, at it
         half way, half a second after it all bright."""

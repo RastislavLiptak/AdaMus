@@ -18,7 +18,7 @@ sound of UNTAGGED encoded again, written once with AVFoundation. The separation 
 
 import time
 from collections.abc import Callable
-from importlib.resources import files
+from importlib.util import find_spec
 from pathlib import Path
 
 import numpy as np
@@ -47,7 +47,16 @@ REGISTER = {"drums": CLICK_HZ, "bass": A_HZ["bass"], "other": A_HZ["other"], "vo
 FADE = 4.0  # a drum sound dies away this many times faster than it lasts
 EDGE_S = 0.01  # a held tone begins and ends over this long, without a click
 
-MODEL_CONFIG = files("bs_roformer") / "configs" / "BS-Rofo-SW-Fixed.yaml"  # with its package
+
+def _model_config() -> Path:
+    """The configuration of the model, as its package carries it: found without importing the
+    package, which brings torch, so that what imports the stand-in song does not wait for it."""
+    package = find_spec("bs_roformer")
+    assert package is not None and package.origin is not None, "the separation is installed"
+    return Path(package.origin).parent / "configs" / "BS-Rofo-SW-Fixed.yaml"
+
+
+MODEL_CONFIG = _model_config()
 SEPARATED = tuple(yaml.safe_load(MODEL_CONFIG.read_text())["training"]["instruments"])  # its stems
 STEMS = ("drums", "bass", "other", "vocals")  # of the song: four of them
 WINDOWS = 4  # the stand-in separation tells of so many windows, as the model's are told of

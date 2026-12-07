@@ -53,11 +53,11 @@ from tests.support.short_sessions import (
 from tests.support.stand_in_devices import (
     BASS,
     MAKEUP,
-    REST,
     SPEAKERS,
     StandInClock,
     StandInMusic,
     StandInSource,
+    rest_of_song,
 )
 from tests.support.stand_in_songs import place_song
 from tests.support.synthetic_dataset import write_recording
@@ -92,7 +92,8 @@ class TestSessionFrame:
         assert short.music.recording == short.directory / c.FILE_AUDIO
         assert (short.music.started, short.music.stopped) == (1, 1)
         (began,) = short.events_of("MUSIC_START")
-        assert (began["rest"], began["makeup"], began["bass"]) == (REST, MAKEUP, BASS)  # at rest
+        at_rest = (began["rest"], began["makeup"], began["bass"])
+        assert at_rest == (rest_of_song(), MAKEUP, BASS)
         assert began["effects"] == ["presence", "occlusion"]  # in their order
         first = short.music_lines[0]
         assert (first["kind"], first["state"]) == ("start", c.REST)
