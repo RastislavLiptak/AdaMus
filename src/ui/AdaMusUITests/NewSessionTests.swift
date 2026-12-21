@@ -37,8 +37,9 @@ final class NewSessionTests: WindowTests {
     private func theSongIsChosenInTheLibrary(in sheet: XCUIElement) {
         let source = sheet.popUpButtons["Source"]
         XCTAssertTrue(source.comes { $0.value as? String == "Muse 2 (headset)" }, "the headset is found, and first")
+        // the headset is shown as soon as it is found, the spinner until the choice is checked
         XCTAssertTrue(
-            sheet.buttons["Look for the Headset Again"].exists, "the spinner gives its place back to the button")
+            sheet.buttons["Look for the Headset Again"].appears(), "the spinner gives its place back to the button")
         XCTAssertFalse(sheet.popUpButtons["Recording"].exists, "the headset has no recordings")
         let chosen = text("Stand-in Song – Unknown Artist", in: sheet)
         XCTAssertFalse(chosen.exists, "none, until one is chosen")

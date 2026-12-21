@@ -227,6 +227,24 @@ class TestSessions:
             assert api.client.get(f"/api/sessions/{api.session_id}/timeline").status_code == 200
         assert len(read) == 1
 
+    def test_a_timeline_shown_before_is_not_shown_once_its_session_cannot_be_read(self, api):
+        folder = api.folder / "sessions" / api.session_id
+        assert api.client.get(f"/api/sessions/{api.session_id}/timeline").status_code == 200
+        folder.chmod(0o000)
+        try:
+            response = api.client.get(f"/api/sessions/{api.session_id}/timeline")
+            track = api.client.get(f"/api/sessions/{api.session_id}/tracks/signal-AF7")
+        finally:
+            folder.chmod(0o755)
+        assert (response.status_code, track.status_code) == (422, 422)
+        assert response.json()["detail"].startswith("This session cannot be read")
+
+    def test_a_timeline_whose_files_changed_is_read_again(self, api):
+        folder = api.folder / "sessions" / api.session_id
+        assert api.client.get(f"/api/sessions/{api.session_id}/timeline").status_code == 200
+        (folder / c.FILE_CONFIG).write_text("x: 1\n")
+        assert api.client.get(f"/api/sessions/{api.session_id}/timeline").status_code == 422
+
     def test_each_session_shows_its_own_timeline_one_after_another(self, api, played):  # noqa: F811
         other = "20261110-160000_S02"
         shutil.copytree(played.directory, api.folder / "sessions" / other)

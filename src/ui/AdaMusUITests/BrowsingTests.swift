@@ -23,11 +23,14 @@ final class BrowsingTests: WindowTests {
     private func theOverviewShowsTheResultsAndWhatEachElectrodeRecords() {
         sidebarRow("morning_focus").click()
         XCTAssertTrue(started.appears(), "the overview first")
+        XCTAssertNotEqual(started.value as? String ?? "", "", "its value")
         for result in [
             "Focus Detected", "Rest Detected", "Usable Signal", "Music Response", "Music Follows Control",
             "Music Tells States Apart", "Song Heard",
         ] {
-            XCTAssertTrue(saying("\(result), ", in: app).appears(), "\(result): its box, read as one, with its value")
+            let box = fact(result)
+            XCTAssertTrue(box.appears(), "\(result): its box, read as one")
+            XCTAssertNotEqual(box.value as? String ?? "", "", "\(result): with its value")
         }
         XCTAssertFalse(app.toolbars.buttons["Zoom In"].isEnabled, "the tools of the timeline are there, but off")
         let placeholder = text("Click an electrode to see what it records.", in: app.windows.firstMatch)

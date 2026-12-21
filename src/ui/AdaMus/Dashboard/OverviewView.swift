@@ -117,9 +117,9 @@ struct FactView: View {
     let fact: Fact
 
     var body: some View {
+        let value = ValueFormatting.text(fact.value)
         VStack(alignment: .leading, spacing: Metrics.Spacing.line) {
             Text(fact.label).font(.caption).foregroundStyle(.secondary)
-            let value = ValueFormatting.text(fact.value)
             if let status = fact.status {
                 Label(value, systemImage: status.systemName).foregroundStyle(status.color)
             } else {
@@ -127,7 +127,12 @@ struct FactView: View {
             }
         }
         .fontWeight(.medium)
+        // one element, its name as its label and its value as its value, said so: how SwiftUI
+        // shares out the texts of a combined element between the two is its own, and changed
+        // from one macOS to the next
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(fact.label)
+        .accessibilityValue(value)
     }
 }
 
@@ -199,6 +204,9 @@ struct ResultBox: View {
             .padding(Metrics.Spacing.small)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        // as a fact is: its title as its label, its value with what it means as its value
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(highlight.title)
+        .accessibilityValue("\(ValueFormatting.text(highlight.value)), \(highlight.caption)")
     }
 }

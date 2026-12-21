@@ -258,10 +258,15 @@ class WindowTests: XCTestCase {
         app.outlines.firstMatch.cells.containing(.staticText, identifier: name).firstMatch
     }
 
-    /// The start of a session on its overview: its name over its value, read as one.
-    var started: XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Started'"))
-            .firstMatch
+    /// The start of a session on its overview.
+    var started: XCUIElement { fact("Started") }
+
+    /// A fact or a result of a session on its overview, by its name: one element, which the app
+    /// says has its name as its label and its value as its value, as a person using VoiceOver
+    /// hears them; found by that, not by how SwiftUI would share out the texts of an element
+    /// left to combine them, which changed with macOS 27.3.
+    func fact(_ name: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label == %@", name)).firstMatch
     }
 
     /// A text of the form: some say it as their label, some as their value.

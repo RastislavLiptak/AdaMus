@@ -12,6 +12,7 @@ its overview shows and plays as it was then. A part of the timeline of a session
 its data lies, and is commented on (server.comments).
 """
 
+import os
 import secrets
 import threading
 from collections.abc import Generator
@@ -78,22 +79,44 @@ MEDIA_TYPES = {".m4a": "audio/mp4", ".jpg": "image/jpeg", ".png": "image/png"}
 
 
 class TrackCache:
-    """The tracks of the session last shown: its timeline and its samples are read once."""
+    """The tracks of the session last shown: its timeline and its samples are read once, and
+    again once its files have changed; a folder that can no longer be read is not shown from what
+    was read of it before."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._folder: Path | None = None
+        self._read: tuple[Path, Stamp] | None = None
         self._tracks: SessionTracks | None = None
 
     def tracks(self, folder: Path) -> SessionTracks:
         with self._lock:
-            if self._folder != folder or self._tracks is None:
-                self._tracks, self._folder = session_tracks(folder), folder
+            read = (folder, stamp_of(folder))
+            if self._read != read or self._tracks is None:
+                self._tracks, self._read = session_tracks(folder), read
             return self._tracks
 
     def forget(self) -> None:
         with self._lock:
-            self._folder, self._tracks = None, None
+            self._read, self._tracks = None, None
+
+
+type Stamp = tuple[tuple[str, int, int], ...]
+
+
+def stamp_of(folder: Path) -> Stamp:
+    """Each file in ``folder`` and its folders, with when it was last changed (ns) and its size:
+    what changes as any of them does. Raises OSError where the folder cannot be read."""
+    files = []
+    for root, _, names in os.walk(folder, onerror=raise_it):
+        for name in names:
+            path = Path(root) / name
+            status = path.stat()
+            files.append((str(path.relative_to(folder)), status.st_mtime_ns, status.st_size))
+    return tuple(sorted(files))
+
+
+def raise_it(problem: OSError) -> None:
+    raise problem
 
 
 @dataclass(frozen=True)
