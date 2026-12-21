@@ -1,17 +1,18 @@
 """What is found in the sound of a song, which the music follows: its beats and bars, the pauses
-of its vocals, where each of its stems is not heard, how high and how loud each sounds, and how its
-rest sounds beat by beat and its chords.
+of its vocals, where each of its stems is not heard, how high and how loud each sounds, and how
+each sounds slice by slice of its beats, and the chords of its instruments.
 
 The beats and the downbeats, the first beats of the bars, are found by Beat This! (Foscarin,
 Schlüter and Widmer, ISMIR 2024; MIT licence): librosa finds beats but not bars, and the music
-goes back only by whole bars (riffs). A beat here is the stretch from one beat to the next; only
-those from where the song first sounds to where it last does are kept, and of the downbeats those
-within half a beat of one. How each stem of the rest sounds in a beat is its log-mel spectrum
-(MELS bands, the median over the beat), which tells which instruments play, not their notes; the
-chords of the rest are the chroma of its stems played together (the mean over the beat), which
-tells its notes, its pitches taken as tuned to A at 440 Hz: the chords are compared only within a
-song, so one tuned a little off shifts all its bars alike, and a bed of a low tone alone has no
-pitch to tell its tuning by. Both are kept to FEATURE_DECIMALS, far finer than any difference heard.
+goes back only by whole bars (song_form). A beat here is the stretch from one beat to the next;
+only those from where the song first sounds to where it last does are kept, and of the downbeats
+those within half a beat of one. Each beat is told in SLICES equal slices, sixteenths in a bar of
+four, so that where in a beat a note sounds tells two beats apart: of each stem its log-mel
+spectrum (MELS bands, the mean over the slice), which tells which instruments play and how, not
+their notes, and its level; of its instruments that have pitch, all but the drums and the vocals,
+the chroma (the mean over the slice), which tells their notes, their tuning as librosa estimates
+it from them. They are kept to FEATURE_DECIMALS, far finer than any difference heard: kept so,
+the form of each song of the library is the same as with every digit (2026-12-21).
 
 The vocals pause between phrases where they are VOICE_DB under how loud they sang in the
 VOICE_AROUND_S around for PAUSE_S at least: against how loud they sing there, not in the loudest
@@ -39,14 +40,15 @@ stems in 25 songs of MoisesDB (1.5 to 7.9 dB, 2026-12-01), and twice and more a 
 notices. A bed more than FAR_UNDER_DB under its song, beyond any of those, is joined at rest by
 the drums, as quiet as brings it to FAR_UNDER_DB: Winner's piano and other instruments, 11 dB
 under the song its drums and vocals carry, were heard at rest as empty, and with its drums 7.3 dB
-quieter joining them as better at both places tried (2026-12-05). They follow the bed's riff
-(riffs): its loops, its drums with them, were heard better than those found in both.
+quieter joining them as better at both places tried (2026-12-05).
 """
 
+import itertools
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import librosa
 import numpy as np
@@ -73,6 +75,7 @@ GAP_DB, GAP_S = 6.0, 0.2  # vocals this far under the loudest around this long r
 GAP_SMOOTH_S = 0.05  # how long the level of the vocals is averaged over for their gaps
 UNHEARD_DB = 40.0
 UNHEARD_S = 1.0
+HEARD_LEAST_S = LEVEL_S / 2  # heard for less than this, a stem is not: times added up round
 FLOOR = 1e-12  # the power of a silent stretch, which has no level in decibels
 DECIBELS = 10  # times the logarithm of a power
 LOG_BASE = 10  # of that logarithm
@@ -81,12 +84,15 @@ MODEL_HINT = (
     "the model that finds the beats of a song could not be downloaded; the first song is added "
     "with the Mac connected to the internet"
 )
-HOP = 512  # samples between two frames of the features
+SLICES = 4  # of a beat: sixteenths in a bar of four
+HOP = 256  # samples between two frames of the features: 12 ms, a slice of a beat at 300 BPM is 50
 MELS = 32  # bands of a stem's spectrum: its sound, not its notes, which the chroma tells
-FLOOR_DB = -80.0  # a stem quieter than this is as silent as it gets
+FLOOR_DB = -80.0  # a band of a stem quieter than this is as silent as it gets
+LEVEL_FLOOR_DB = -100.0  # and a stem
 FEATURE_DECIMALS = 3
-TUNING = 0.0  # A at 440 Hz, as pop and rock are tuned; a song tuned off shifts all its bars alike
 LEAST_BEATS = 2  # a beat is the stretch from one to the next
+PITCH_CLASSES = 12
+CHROMA_BINS = 3 * PITCH_CLASSES  # of the spectrum the chroma is taken from, an octave
 REGISTER_FFT = 4096  # samples of a spectrum whose centre is found: low notes apart, 0.19 s
 # Hz, Q, and the gain of 4 dB as Bristow-Johnson's shelf takes it (the root of its amplitude):
 # the head's own lift of what is high
@@ -107,8 +113,11 @@ class Analysis:
     unheard: dict[str, list[list[float]]]  # of each stem, where it is not heard [start_s, end_s]
     register: dict[str, float]  # of each stem, where its spectrum is centred while it is heard (Hz)
     power: dict[str, list[float]]  # of each stem in each beat, the mean power of it K-weighted
-    sound: dict[str, list[list[float]]]  # of each stem of the bed, its log-mel in each beat
-    harmony: list[list[float]]  # the chroma of the bed in each beat [12 x beats]
+    # in each slice of each beat (SLICES), the beats one after another: of each stem its log-mel
+    # [MELS x slices] and its level (dB), and the chroma of the instruments with pitch [12 x slices]
+    timbre: dict[str, list[list[float]]]
+    level: dict[str, list[float]]
+    chroma: list[list[float]]
 
 
 def levels(mono: np.ndarray, stretch: int = STRETCH) -> np.ndarray:
@@ -132,7 +141,8 @@ def analyse(mixture: np.ndarray, stems: dict[str, np.ndarray]) -> Analysis:
     """Of a song, as it is heard and as its stems by name (mono, at ANALYSIS_RATE): its beats
     from where it first sounds to where it last does and the downbeats among them, the pauses
     of its vocals between phrases, in which they can come or go unheard, where each stem is not
-    heard, how each sounds and the chords of its bed; refused when it has too few beats."""
+    heard, how each sounds slice by slice and the chords of its instruments; refused when it has
+    too few beats."""
     # one kind of number, whatever it is given: the analysis is compiled for the first kind
     mixture = mixture.astype(np.float32)
     stems = {name: stem.astype(np.float32) for name, stem in stems.items()}
@@ -159,32 +169,62 @@ def analyse(mixture: np.ndarray, stems: dict[str, np.ndarray]) -> Analysis:
         gaps = times_of(quiet_runs(voicing, GAP_S, LEVEL_S))
     unheard = {name: times_of(unheard_runs(levels(stem) - heard.max(), LEVEL_S))
                for name, stem in stems.items()}  # fmt: skip
-    register = {name: register_of(stem, ANALYSIS_RATE) for name, stem in stems.items()}
-    bed = bed_of(heard_shares(beats.tolist(), unheard), register)
-    sound, harmony = beat_features(stems, ANALYSIS_RATE, beats, bed)
+    timbre, level, chroma = slice_features(stems, ANALYSIS_RATE, beats)
     return Analysis(
         beats=[float(t) for t in beats],
         downbeats=downbeats_among(beats, downbeats),
         pauses=pauses,
         gaps=gaps,
         unheard=unheard,
-        register=register,
+        register={name: register_of(stem, ANALYSIS_RATE) for name, stem in stems.items()},
         power={name: beat_powers(stem, ANALYSIS_RATE, beats) for name, stem in stems.items()},
-        sound=sound,
-        harmony=harmony,
+        timbre=timbre,
+        level=level,
+        chroma=chroma,
     )
 
 
-def beat_features(
-    stems: dict[str, np.ndarray], rate: int, beats: np.ndarray, bed: list[str]
-) -> tuple[dict[str, list[list[float]]], list[list[float]]]:
-    """How each of ``stems`` (mono at ``rate``) of ``bed`` sounds in each beat, from each of
-    ``beats`` (s) to the next, and the chords they play together, as the analysis keeps them."""
-    frames = librosa.time_to_frames(beats, sr=rate, hop_length=HOP)
-    together = np.sum([stems[name] for name in bed], axis=0)
-    chroma = librosa.feature.chroma_cqt(y=together, sr=rate, hop_length=HOP, tuning=TUNING)
-    sound = {name: kept(sync(log_mel(stems[name], rate), frames, np.median)) for name in bed}
-    return sound, kept(sync(chroma, frames, np.mean))
+def slice_features(
+    stems: dict[str, np.ndarray], rate: int, beats: np.ndarray
+) -> tuple[dict[str, list[list[float]]], dict[str, list[float]], list[list[float]]]:
+    """In each slice of each beat from each of ``beats`` (s) to the next: the log-mel and the level
+    of each of ``stems`` (mono at ``rate``) and the chroma of those with pitch played together, as
+    the analysis keeps them."""
+    # one kind of number, whatever it is given: librosa's pitch kernels are compiled for the kind
+    # they first meet and, given another, cast what they have not yet written, which may hold
+    # anything (a signalling NaN warns)
+    stems = {name: stem.astype(np.float32) for name, stem in stems.items()}
+    frames = librosa.time_to_frames(slice_times(beats), sr=rate, hop_length=HOP)
+    timbre, level = {}, {}
+    for name, stem in stems.items():
+        mel = librosa.feature.melspectrogram(y=stem, sr=rate, hop_length=HOP, n_mels=MELS)
+        power = sync(mel, frames, np.mean)
+        timbre[name] = kept(np.maximum(librosa.power_to_db(power, ref=1.0, top_db=None), FLOOR_DB))
+        level[name] = kept(np.maximum(decibels(power.sum(axis=0)), LEVEL_FLOOR_DB))
+    pitched = [stem for name, stem in stems.items() if name not in (BEAT, VOICE)]
+    if not pitched:
+        return timbre, level, kept(np.zeros((PITCH_CLASSES, len(frames) - 1)))
+    together = sum(pitched, np.zeros_like(pitched[0]))
+    chroma = librosa.feature.chroma_cqt(
+        y=together, sr=rate, hop_length=HOP, bins_per_octave=CHROMA_BINS,
+        tuning=tuning_of(together, rate),
+    )  # fmt: skip
+    return timbre, level, kept(sync(chroma, frames, np.mean))
+
+
+def tuning_of(mono: np.ndarray, rate: int) -> float:
+    """How far the notes of ``mono`` at ``rate`` lie from A440, in parts of a bin of CHROMA_BINS
+    an octave, as librosa estimates it; none where nothing in it has a pitch to tell it by."""
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "Trying to estimate tuning from empty frequency set")
+        return float(librosa.estimate_tuning(y=mono, sr=rate, bins_per_octave=CHROMA_BINS))
+
+
+def slice_times(beats: np.ndarray) -> np.ndarray:
+    """Where each slice of each beat from each of ``beats`` (s) to the next begins, and where the
+    last ends."""
+    within = [np.linspace(a, b, SLICES, endpoint=False) for a, b in itertools.pairwise(beats)]
+    return np.concatenate([*within, beats[-1:]])
 
 
 def downbeats_among(beats: np.ndarray, downbeats: np.ndarray) -> list[int]:
@@ -198,9 +238,12 @@ def downbeats_among(beats: np.ndarray, downbeats: np.ndarray) -> list[int]:
     return found
 
 
-def kept(features: np.ndarray) -> list[list[float]]:
-    """``features`` as the analysis keeps them, to FEATURE_DECIMALS."""
-    return np.round(features, FEATURE_DECIMALS).tolist()
+def kept(features: np.ndarray) -> list[Any]:
+    """``features`` (a row, or rows of them) as the analysis keeps them, to FEATURE_DECIMALS,
+    each as short as it is written (numpy's rounding leaves digits beyond them)."""
+    rows = [[round(float(value), FEATURE_DECIMALS) for value in row]
+            for row in np.atleast_2d(features)]  # fmt: skip
+    return rows if features.ndim > 1 else rows[0]
 
 
 def register_of(mono: np.ndarray, rate: int) -> float:
@@ -328,6 +371,12 @@ def rest_silences(analysis: Analysis) -> list[list[float]]:
     return silent
 
 
+def rest_heard(analysis: Analysis) -> bool:
+    """Whether anything the rest plays is heard between the first beat and the last at all."""
+    silent_s = sum(end - start for start, end in rest_silences(analysis))
+    return analysis.beats[-1] - analysis.beats[0] - silent_s > HEARD_LEAST_S
+
+
 def mean_power(analysis: Analysis, name: str) -> float:
     """The mean power of the stem ``name`` K-weighted, over the song from its first beat to its
     last."""
@@ -364,8 +413,3 @@ def sync(
     return np.stack(
         [summary(features[:, a:b], axis=1) for a, b in zip(begins, ends, strict=True)], axis=1
     )
-
-
-def log_mel(mono: np.ndarray, rate: int) -> np.ndarray:
-    mel = librosa.feature.melspectrogram(y=mono, sr=rate, hop_length=HOP, n_mels=MELS)
-    return np.maximum(librosa.power_to_db(mel, ref=1.0, top_db=None), FLOOR_DB)

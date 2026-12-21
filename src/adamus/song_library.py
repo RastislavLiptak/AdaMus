@@ -36,9 +36,8 @@ from tinytag import TinyTag, TinyTagException
 from adamus import constants as c
 from adamus import separation
 from adamus.errors import AdamusError
-from adamus.riffs import Riffs
 from adamus.separation import RATE, stems_of
-from adamus.song_analysis import ANALYSIS_RATE, Analysis, analyse, present_in
+from adamus.song_analysis import ANALYSIS_RATE, Analysis, analyse, present_in, rest_heard
 
 AUDIO_FILE = "song.m4a"
 STEMS_DIR = "stems"
@@ -60,6 +59,8 @@ WRITING = ".writing"  # after the name of a file while it is written
 DRAFTS = ".drafts"  # in the library: hidden, and never taken for a song
 DRAFT_OF = "draft_of"  # in the song.json of a draft: the song it was copied from, if any
 TITLE_HINT = "A song has a title."
+UNHEARD_REST = "nothing its rest plays is heard in it"
+OTHER_ANALYSIS = "analysed by another version of AdaMus: add the song again"
 # The steps of adding a song from a recording, as the app says them while it waits: still going,
 # as macOS writes it.
 READING = "Reading the recording…"
@@ -183,7 +184,11 @@ def song_in(folder: Path) -> Song:
 def analysis_in(folder: Path) -> Analysis:
     try:
         return Analysis(**json.loads((folder / FILE_ANALYSIS).read_text(encoding="utf-8")))
-    except (OSError, ValueError, TypeError) as problem:
+    except TypeError as problem:  # it tells other things than the analysis does
+        raise AdamusError(
+            f"{folder.name}: {FILE_ANALYSIS} cannot be read: {problem} ({OTHER_ANALYSIS})"
+        ) from problem
+    except (OSError, ValueError) as problem:
         raise AdamusError(f"{folder.name}: {FILE_ANALYSIS} cannot be read: {problem}") from problem
 
 
@@ -300,7 +305,8 @@ class Library:
             mixture, *each = (sound.mean(axis=1) for sound in decoded(files, ANALYSIS_RATE))
             mono = dict(zip(added.stems, each, strict=True))
             analysis = analyse(mixture, mono)
-            Riffs(analysis)  # a song whose rest has no riff is none
+            if not rest_heard(analysis):
+                raise AdamusError(UNHEARD_REST)  # rest would be silence all along
             write_whole(folder / FILE_ANALYSIS, json.dumps(asdict(analysis)))
             song, stems = loudness(mixture, mono, analysis.unheard)
             kept = {"title": added.title, "artist": added.artist,

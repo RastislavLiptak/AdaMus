@@ -11,9 +11,8 @@ from pathlib import Path
 import numpy as np
 
 from adamus import constants as c
-from adamus.song_analysis import Analysis, beat_features, beat_powers, heard_shares
+from adamus.song_analysis import Analysis, beat_powers, slice_features
 from adamus.song_library import AUDIO_FILE, FILE_ANALYSIS, stem_file, store
-from adamus.stems import bed_of
 from tests.support import synthetic_songs
 from tests.support.project_paths import ROOT
 from tests.support.synthetic_songs import BEATS_PER_BAR, STEMS
@@ -29,19 +28,18 @@ PICTURE = ROOT / "src/ui/AdaMus/Assets.xcassets/AppIcon.appiconset/icon_128x128.
 def analysis() -> Analysis:
     """What is found in the synthetic song, as its analysis would find it: its beats and bars,
     the pauses of its vocals, each stem heard all along, as high as its tones, as loud as it is
-    and sounding as it does, and the chords of its bed."""
+    and sounding as it does slice by slice, and the chords of its instruments."""
     beats = synthetic_songs.beat_times()
     tracks = {name: synthetic_songs.stems_audio()[name] for name in STEMS}
     unheard: dict[str, list[list[float]]] = {name: [] for name in STEMS}
-    bed = bed_of(heard_shares(beats.tolist(), unheard), synthetic_songs.REGISTER)
-    sound, harmony = beat_features(tracks, synthetic_songs.RATE, beats, bed)
+    timbre, level, chroma = slice_features(tracks, synthetic_songs.RATE, beats)
     return Analysis(
         beats=beats.tolist(), downbeats=list(range(0, len(beats) - 1, BEATS_PER_BAR)),
         pauses=[list(pause) for pause in synthetic_songs.pauses()],
         gaps=[list(pause) for pause in synthetic_songs.pauses()],  # it sings no words
         unheard=unheard, register=synthetic_songs.REGISTER,
         power={name: beat_powers(tracks[name], synthetic_songs.RATE, beats) for name in STEMS},
-        sound=sound, harmony=harmony,
+        timbre=timbre, level=level, chroma=chroma,
     )  # fmt: skip
 
 

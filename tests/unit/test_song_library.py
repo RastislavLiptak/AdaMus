@@ -16,7 +16,6 @@ from tinytag import TinyTag
 from adamus import constants as c
 from adamus import song_library
 from adamus.errors import AdamusError
-from adamus.riffs import UNPLAYABLE
 from adamus.song_analysis import ANALYSIS_RATE
 from adamus.song_library import (
     AUDIO_FILE,
@@ -24,8 +23,10 @@ from adamus.song_library import (
     FILE_ANALYSIS,
     FULL_SCALE,
     LOUDNESS_BARS,
+    OTHER_ANALYSIS,
     STORED_RATE,
     TITLE_HINT,
+    UNHEARD_REST,
     WRITING,
     Library,
     analysis_in,
@@ -273,9 +274,7 @@ def test_a_stem_silent_all_along_is_not_kept_one_heard_only_once_is(monkeypatch,
     assert set(analysis_in(folder).power) == {*synthetic.STEMS, "piano"}
 
 
-def test_a_song_whose_rest_has_no_riff_to_rest_on_is_no_song_and_leaves_no_draft(
-    monkeypatch, library
-):
+def test_a_song_whose_rest_is_heard_nowhere_is_no_song_and_leaves_no_draft(monkeypatch, library):
     """Its only stem heard but before the song begins to sound: in none of its beats."""
 
     def heard_before(song, told):
@@ -286,7 +285,7 @@ def test_a_song_whose_rest_has_no_riff_to_rest_on_is_no_song_and_leaves_no_draft
     synthetic.separating(monkeypatch, heard_before)
     with pytest.raises(AdamusError) as refused:
         library.draft(synthetic.TAGGED, synthetic.Told())
-    assert str(refused.value) == UNPLAYABLE and list_of(library) == []
+    assert str(refused.value) == UNHEARD_REST and list_of(library) == []
 
 
 def test_songs_are_added_one_after_another(monkeypatch, library, song_id):
@@ -498,11 +497,24 @@ def test_a_song_that_cannot_be_read_says_which(library, song_id, text):
 
 
 def test_an_analysis_that_cannot_be_read_says_which(library, song_id):
-    (library.root / song_id / FILE_ANALYSIS).write_text('{"beats": []}')
+    (library.root / song_id / FILE_ANALYSIS).write_text("{")
     with pytest.raises(AdamusError) as refused:
         analysis_in(library.folder(song_id))
     reason = refused.value.__cause__  # what the file holds wrong
     assert str(refused.value) == f"{song_id}: analysis.json cannot be read: {reason}"
+
+
+def test_an_analysis_of_another_version_says_to_add_the_song_again(library, song_id):
+    """The analysis as AdaMus told it beat by beat, before it told slices."""
+    stored = json.loads((library.root / song_id / FILE_ANALYSIS).read_text())
+    stored["features"] = stored.pop("timbre")
+    (library.root / song_id / FILE_ANALYSIS).write_text(json.dumps(stored))
+    with pytest.raises(AdamusError) as refused:
+        analysis_in(library.folder(song_id))
+    reason = refused.value.__cause__
+    assert str(refused.value) == (
+        f"{song_id}: analysis.json cannot be read: {reason} ({OTHER_ANALYSIS})"
+    )
 
 
 def test_a_file_that_is_not_there_is_said_to_be_missing(tmp_path):

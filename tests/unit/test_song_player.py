@@ -15,7 +15,7 @@ from adamus.realtime.rest_effects import RestEffects, makeup_gains
 from adamus.realtime.song_player import SongPlayer, output_index
 from adamus.session_format import METER, METER_HZ, START, SWITCH
 from adamus.song_analysis import rest_of
-from adamus.song_library import Library, analysis_in, stems_in
+from adamus.song_library import FULL_SCALE, Library, analysis_in, stems_in
 from tests.support import stand_in_songs
 from tests.support.stand_in_outputs import stand_in_output
 from tests.support.stand_in_songs import SONG, place_song
@@ -74,6 +74,14 @@ def player(tmp_path):
     player = SongPlayer(Library(tmp_path / "library"), SONG, OUTPUT, lambda: [OUTPUT])
     yield player
     player.stop()
+
+
+def test_the_band_is_every_stem_but_the_vocals_in_mono_against_full_scale():
+    stems = {"drums": np.array([[1000, 3000]] * 4, dtype=np.int16),
+             "bass": np.array([[1000, 1000]] * 4, dtype=np.int16),
+             "vocals": np.array([[5000, 5000]] * 4, dtype=np.int16)}  # fmt: skip
+    band = song_player.band_of(stems)
+    assert band.dtype == np.float32 and band == pytest.approx(np.full(4, 3000 / FULL_SCALE))
 
 
 def test_the_output_is_found_by_its_name_among_those_that_play_stereo():

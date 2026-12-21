@@ -265,16 +265,19 @@ MAY_USE = {
                    "adamus.song_library", "adamus.song_analysis", "adamus.stems",
                    "adamus.evaluation"),
     "realtime": (*BASICS, "adamus.detection", "adamus.protocol", "adamus.session_format",
-                 "adamus.datasets", "adamus.song_library", "adamus.song_analysis", "adamus.riffs",
+                 "adamus.datasets", "adamus.song_library", "adamus.song_analysis",
+                 "adamus.song_form", "adamus.song_timing", "adamus.song_map", "adamus.riff_holds",
                  "adamus.stems", "adamus.realtime"),
-    "datasets": (*BASICS, "adamus.song_analysis", "adamus.riffs", "adamus.stems",
-                 "adamus.separation"),
+    "datasets": (*BASICS, "adamus.song_analysis", "adamus.song_form", "adamus.song_timing",
+                 "adamus.song_map", "adamus.riff_holds", "adamus.stems", "adamus.separation"),
 }  # fmt: skip
-# the songs are data too, as what is found in them, their riffs, the names of their stems and the
-# stems separated from them
+# the songs are data too, as what is found in them, their form, the timing of their bars, what the
+# music may do in them, the riffs rest holds, the names of their stems and the stems separated
+# from them
 PART_OF_MODULE = {"protocol.py": "detection", "datasets.py": "datasets",
                   "song_library.py": "datasets", "song_analysis.py": "datasets",
-                  "riffs.py": "datasets", "stems.py": "datasets",
+                  "song_form.py": "datasets", "song_timing.py": "datasets",
+                  "song_map.py": "datasets", "riff_holds.py": "datasets", "stems.py": "datasets",
                   "separation.py": "datasets"}  # fmt: skip
 
 

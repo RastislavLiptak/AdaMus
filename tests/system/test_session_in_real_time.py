@@ -18,11 +18,12 @@ import soundfile
 from adamus import constants as c
 from adamus.config import load_config, read_yaml, write_yaml
 from adamus.evaluation.metrics import analyze
+from adamus.realtime.rest_effects import makeup_gains
 from adamus.realtime.session import SessionResult, real_devices, run_session
-from adamus.realtime.song_player import SongPlayer
-from adamus.riffs import Riffs
+from adamus.realtime.song_player import SongPlayer, song_map_of
 from adamus.session_format import EVENT_MUSIC_END, REASON_END_OF_STREAM, START, SWITCH, read_jsonl
-from adamus.song_library import Library, analysis_in, song_in
+from adamus.song_analysis import rest_of
+from adamus.song_library import Library, analysis_in, song_in, stems_in
 from tests.support.finished_sessions import music_lines, synthetic_signals
 from tests.support.project_paths import CONFIG_FILE, require_reference_model
 from tests.support.stand_in_machine import place_focus_model
@@ -168,12 +169,15 @@ def test_the_music_follows_the_control(runs):
 
 def test_all_of_the_song_the_music_can_play_was_heard(runs):
     """The session is longer than twice its song, all of which the music plays from where it
-    begins (riffs.Riffs.start) to its last beat; what was heard is read from the log, to within a
-    tenth of a second a jump."""
+    begins (song_map.SongMap.start) to where it goes back at its seam, which it does not play;
+    what was heard is read from the log, to within a tenth of a second a jump."""
     song = runs["first"]["folder"] / c.SONG_DIR
-    analysis = analysis_in(song)
-    begins = analysis.beats[Riffs(analysis).start]
-    playable = (analysis.beats[-1] - begins) / song_in(song).duration_s
+    analysis, stems = analysis_in(song), stems_in(song, RATE)
+    makeup, bass = makeup_gains(stems, rest_of(analysis), RATE)
+    song_map = song_map_of(stems, analysis, RATE, makeup, bass)
+    begins = analysis.beats[song_map.bars[song_map.start]]
+    ends = analysis.beats[song_map.seam_beats()[0]]
+    playable = (ends - begins) / song_in(song).duration_s
     assert runs["first"]["metrics"]["song_heard"] == pytest.approx(playable, abs=0.01)
 
 

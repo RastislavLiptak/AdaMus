@@ -88,8 +88,10 @@ class Event(EventFields):
 
 
 # What the music did, as adamus.log says: it started, its instruments switched state, its vocals
-# followed, or its song jumped to another beat (realtime.conductor).
+# followed, its instruments followed after a break of its bed they played through at rest, or its
+# song jumped to another beat (realtime.conductor).
 START, SWITCH, VOCALS_CHANGE, JUMP = "start", "switch", "vocals", "jump"
+INSTRUMENTS_CHANGE = "instruments"
 MUSIC_STARTS = REST  # the state the music follows until it is told another
 MUSIC_LOG = "music %s %s at %s of the song"  # what it did, the state it followed, where in it
 SECONDS_PER_MINUTE = 60

@@ -23,6 +23,7 @@ from adamus.errors import AdamusError
 from adamus.realtime import session_recorder
 from adamus.realtime.song_mixer import Decision
 from adamus.session_format import (
+    INSTRUMENTS_CHANGE,
     JUMP,
     REASON_END_OF_STREAM,
     REASON_ERROR,
@@ -111,7 +112,7 @@ class TestSessionFrame:
             a["state"] != b["state"] for a, b in zip(switches, switches[1:], strict=False)
         )
         assert [line["t"] for line in did] == sorted(line["t"] for line in did)
-        kinds = {START, SWITCH, VOCALS_CHANGE, JUMP}
+        kinds = {START, SWITCH, VOCALS_CHANGE, INSTRUMENTS_CHANGE, JUMP}
         assert {line["kind"] for line in did} <= kinds
 
     def test_what_the_music_did_is_logged_within_a_look_of_when_it_did_it(self, tmp_path):

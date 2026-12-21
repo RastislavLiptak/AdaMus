@@ -1,6 +1,6 @@
 """song_analysis: what is found in the sound of a song: its beats and bars, the pauses of its
-vocals, where each stem is not heard, how each sounds beat by beat, the chords of its bed, and how
-loud the bed plays at rest."""
+vocals, where each stem is not heard, how each sounds slice by slice of its beats, the chords of
+its instruments, and how loud the bed plays at rest."""
 
 import subprocess
 import sys
@@ -14,11 +14,13 @@ from adamus import song_analysis
 from adamus.errors import AdamusError
 from adamus.song_analysis import (
     ANALYSIS_RATE,
+    CHROMA_BINS,
     FAR_UNDER_DB,
     FEATURE_DECIMALS,
     LEVEL_S,
     MELS,
     REST_UNDER_DB,
+    SLICES,
     UNHEARD_DB,
     Analysis,
     analyse,
@@ -29,13 +31,16 @@ from adamus.song_analysis import (
     k_filters,
     k_weighted,
     levels,
-    log_mel,
     power_of,
     present_in,
     register_of,
+    rest_heard,
     rest_of,
     rest_silences,
+    slice_features,
+    slice_times,
     sync,
+    tuning_of,
     unheard,
 )
 
@@ -64,6 +69,9 @@ def test_beats_closer_than_a_stretch_are_one(monkeypatch):
     monkeypatch.setattr(song_analysis, "beats_of", lambda mixture, rate: (found, found[::4]))
     analysis = analysed_song(clicks(8) + mono(8, (0, 8)), mono(8))
     assert np.all(np.diff(analysis.beats) >= LEVEL_S) and 1.5 + LEVEL_S / 2 not in analysis.beats
+
+
+SIGNALLING_NAN_BITS = 0x7F800001  # a float32 NaN that warns when it is cast
 
 
 def mono(seconds, *tones):
@@ -101,28 +109,77 @@ def chords(seconds, *sections):
     return out
 
 
-def test_how_each_stem_sounds_beat_by_beat_and_the_chords_of_its_bed(half_second_beats):
-    """The bass and the piano, the bed, play A and its fifth for four seconds, then B and its
-    fifth; the vocals sing a C all along, which is not of the bed: the chroma of each beat is of
-    A and E, then of B and F sharp. The piano comes in after the second beat: each stem sounds
-    as it plays, beat by beat; only the stems of the bed are kept so."""
+def test_how_each_stem_sounds_slice_by_slice_and_the_chords_of_its_instruments(
+    half_second_beats,
+):
+    """The bass and the piano play A and its fifth for four seconds, then B and its fifth; the
+    vocals sing a C all along, which, as the drums, has no say in the chords: the chroma is of A
+    and E, then of B and F sharp. The piano comes in after the second beat: each stem sounds as it
+    plays, slice by slice, every one kept so."""
     a, b = chords(8, (0, 4, 220.0)), chords(8, (4, 8, 247.0))
     piano = (a + b) * (np.arange(8 * ANALYSIS_RATE) >= ANALYSIS_RATE)
     stems = {"bass": a + b, "piano": piano, "vocals": chords(8, (0, 8, 261.6)), "drums": clicks(8)}
     song = analyse(np.sum(list(stems.values()), axis=0), stems)
-    harmony = np.array(song.harmony)
-    assert harmony.shape == (12, len(song.beats) - 1)
+    slices = (len(song.beats) - 1) * SLICES
+    chroma = np.array(song.chroma)
+    assert chroma.shape == (12, slices)
     pitch = {"A": 9, "E": 4, "B": 11, "F#": 6, "C": 0}  # of the chroma, from C
-    first, last = harmony[:, 2:6].mean(axis=1), harmony[:, -6:-2].mean(axis=1)
+    first = chroma[:, 2 * SLICES : 6 * SLICES].mean(axis=1)
+    last = chroma[:, -6 * SLICES : -2 * SLICES].mean(axis=1)
     assert set(np.argsort(first)[-2:]) == {pitch["A"], pitch["E"]}
     assert set(np.argsort(last)[-2:]) == {pitch["B"], pitch["F#"]}
     assert first[pitch["C"]] < first.max() / 4
-    assert set(song.sound) == {"bass", "piano"}
-    sound = np.array(song.sound["piano"])
-    assert sound.shape == (MELS, len(song.beats) - 1)
-    assert sound[:, 0].max() < sound[:, 3].max() - 40  # silent, then playing
-    scaled = sound * 10**FEATURE_DECIMALS
+    assert set(song.timbre) == set(song.level) == set(stems)
+    timbre, level = np.array(song.timbre["piano"]), np.array(song.level["piano"])
+    assert timbre.shape == (MELS, slices) and level.shape == (slices,)
+    assert timbre[:, 0].max() < timbre[:, 3 * SLICES].max() - 40  # silent, then playing
+    assert level[0] < level[3 * SLICES] - 40
+    scaled = timbre * 10**FEATURE_DECIMALS
     assert np.allclose(scaled, np.round(scaled))  # kept to FEATURE_DECIMALS
+
+
+def test_each_beat_is_told_in_slices_of_equal_length():
+    times = slice_times(np.array([0.0, 1.0, 3.0]))
+    assert times.tolist() == [0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0]
+
+
+def test_a_song_of_drums_and_vocals_alone_has_no_chords():
+    beats = np.array([0.0, 1.0, 2.0])
+    stems = {"drums": clicks(2), "vocals": chords(2, (0, 2, 261.6))}
+    _, _, chroma = slice_features(stems, ANALYSIS_RATE, beats)
+    assert np.array(chroma).shape == (12, 2 * SLICES) and not np.any(chroma)
+
+
+def test_the_chords_are_found_without_casting_memory_never_written(monkeypatch):
+    """librosa's pitch kernels keep the kind of number they were first compiled for and, given
+    another, cast their output before they write it: one first compiled for float64, then
+    handed a float32 buffer holding a signalling NaN, as fresh memory may, warns."""
+    beats = np.arange(0.0, 9.0)
+    slice_features({"other": mono(8, (0, 8))}, ANALYSIS_RATE, beats)  # float64 first
+    signalling_nan = np.uint32(SIGNALLING_NAN_BITS).view(np.float32)
+    allocate = np.empty_like
+
+    def as_fresh_memory_may_be(prototype, *args, **kwargs):
+        out = allocate(prototype, *args, **kwargs)
+        if out.dtype == np.float32:
+            out[...] = signalling_nan
+        return out
+
+    monkeypatch.setattr(np, "empty_like", as_fresh_memory_may_be)
+    stems = {"other": mono(8, (0, 8)).astype(np.float32)}
+    _, _, chroma = slice_features(stems, ANALYSIS_RATE, beats)  # warns if a cast meets the NaN
+    assert np.all(np.isfinite(chroma))
+
+
+def test_the_tuning_is_how_far_the_notes_lie_from_a440_in_parts_of_a_chroma_bin():
+    """A tone 10 cents sharp lies 0.3 of a bin of a third of a semitone sharp, one as flat as far
+    flat, within a tenth of a bin (3 cents, as finely as librosa tells it); silence is in tune."""
+    t = np.arange(4 * ANALYSIS_RATE) / ANALYSIS_RATE
+    bin_cents = 1200 / CHROMA_BINS
+    for cents in (10, -10):
+        tone = np.sin(2 * np.pi * 440.0 * 2 ** (cents / 1200) * t)
+        assert tuning_of(tone, ANALYSIS_RATE) == pytest.approx(cents / bin_cents, abs=0.1)
+    assert tuning_of(np.zeros_like(t), ANALYSIS_RATE) == 0.0
 
 
 def test_where_a_stem_falls_silent_for_a_while_it_is_not_heard():
@@ -284,11 +341,15 @@ def test_a_stem_quieter_than_80_db_sounds_as_silent_as_any():
     told apart from silence no more; one 79.5 dB under is."""
     t = np.arange(2 * ANALYSIS_RATE) / ANALYSIS_RATE
     tone = np.sin(2 * np.pi * 1000.0 * t)
-    loudest_db = log_mel(tone, ANALYSIS_RATE).max()
-    silence = log_mel(np.zeros_like(tone), ANALYSIS_RATE)
+
+    def timbre(mono):  # of the drums, which have no chords to find in two seconds
+        found, _, _ = slice_features({"drums": mono}, ANALYSIS_RATE, np.array([0.0, 1.0, 2.0]))
+        return np.array(found["drums"])
+
+    loudest_db, silence = timbre(tone).max(), timbre(np.zeros_like(tone))
 
     def spectrum(under_db):
-        return log_mel(tone * 10 ** ((-under_db - loudest_db) / 20), ANALYSIS_RATE)
+        return timbre(tone * 10 ** ((-under_db - loudest_db) / 20))
 
     assert np.array_equal(spectrum(80.5), silence)
     assert spectrum(79.5).max() > silence.max()
@@ -421,7 +482,23 @@ def told(beats, unheard, register, power):
     """A song of ``beats``, as the analysis tells of it where each stem is not heard, how high it
     sounds and how loud; nothing more."""
     return Analysis(beats=beats, downbeats=[], pauses=[], gaps=[], unheard=unheard,
-                    register=register, power=power, sound={}, harmony=[])  # fmt: skip
+                    register=register, power=power, timbre={}, level={}, chroma=[])  # fmt: skip
+
+
+def test_rest_is_heard_where_its_bed_is_anywhere_however_its_silences_are_told():
+    """The bass, the bed, silent in two stretches one right after the other, or with a moment
+    between them it is heard in."""
+    beats = [float(t) for t in range(22)]
+    low = {"drums": 3000.0, "bass": 100.0}
+
+    def heard(bass_unheard):
+        unheard = {"drums": [], "bass": bass_unheard}
+        song = told(beats, unheard, low, powers(beats, {}, dict.fromkeys(low, 1.0)))
+        assert list(rest_of(song)) == ["bass"]
+        return rest_heard(song)
+
+    assert not heard([[0.0, 10.0], [10.0, 25.0]])
+    assert heard([[0.0, 10.0], [10.0 + LEVEL_S, 25.0]])
 
 
 def test_the_bed_alone_plays_at_rest_however_it_comes_and_goes():

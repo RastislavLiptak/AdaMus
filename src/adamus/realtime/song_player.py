@@ -23,10 +23,12 @@ import sounddevice
 import soundfile
 
 from adamus.errors import AdamusError
-from adamus.realtime.rest_effects import RestEffects, makeup_gains
+from adamus.realtime.rest_effects import RestEffects, makeup_gains, melody_at_rest
 from adamus.realtime.song_mixer import Decision, Mixer
-from adamus.song_analysis import rest_of
-from adamus.song_library import CHANNELS, Library, analysis_in, stems_in
+from adamus.song_analysis import Analysis, rest_of
+from adamus.song_library import CHANNELS, FULL_SCALE, Library, analysis_in, stems_in
+from adamus.song_map import SongMap, map_of
+from adamus.stems import VOICE
 
 RECORDING_FORMAT = "PCM_16"
 # The output's buffer. Its own lowest (28 ms here) would leave a 10 ms turn for each block, and
@@ -75,15 +77,16 @@ class SongPlayer:
         self._lost = False
 
     def prepare(self, song: Path) -> None:
-        """Copy the song into the new folder ``song`` and decode its stems at the rate of the
-        output, which must be connected."""
+        """Copy the song into the new folder ``song``, decode its stems at the rate of the output,
+        which must be connected, and find what the music may do in it (song_map)."""
         self._index = output_index(self.output)
         self._rate = int(sounddevice.query_devices(self._index)["default_samplerate"])
         self._library.copy(self._song_id, song)
         stems, analysis = stems_in(song, self._rate), analysis_in(song)
-        rest, rate = rest_of(analysis), self._rate
-        self.makeup, self.bass = makeup_gains(stems, rest, rate)
-        self._mixer = Mixer(stems, rate, analysis, RestEffects(rate, self.makeup, self.bass))
+        self.makeup, self.bass = makeup_gains(stems, rest_of(analysis), self._rate)
+        song_map = song_map_of(stems, analysis, self._rate, self.makeup, self.bass)
+        effects = RestEffects(self._rate, self.makeup, self.bass)
+        self._mixer = Mixer(stems, self._rate, analysis, effects, song_map)
 
     @property
     def rest(self) -> dict[str, float]:
@@ -181,3 +184,18 @@ class SongPlayer:
                     rest_effects.write(played[2].tobytes())
         except Exception as failure:  # noqa: BLE001 - kept for the session, which ends then
             self._failure = f"The music could not be recorded: {type(failure).__name__}: {failure}"
+
+
+def song_map_of(
+    stems: dict[str, np.ndarray], analysis: Analysis, rate: int, makeup: float, bass: float
+) -> SongMap:
+    """What the music may do in the song ``analysis`` tells (song_map), its ``stems`` at ``rate``
+    heard at rest through the effects at rest, raised by ``makeup`` and its bass by ``bass``."""
+    melody = melody_at_rest(stems, rest_of(analysis), rate, makeup, bass, analysis.beats)
+    return map_of(analysis, band_of(stems), rate, melody)
+
+
+def band_of(stems: dict[str, np.ndarray]) -> np.ndarray:
+    """The band of a song, all its stems but the vocals (16-bit [frames x 2] each), mono."""
+    band = [stem.astype(np.float32).mean(axis=1) for name, stem in stems.items() if name != VOICE]
+    return sum(band, np.zeros(len(next(iter(stems.values()))), np.float32)) / FULL_SCALE

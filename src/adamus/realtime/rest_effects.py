@@ -17,23 +17,31 @@ between that at rest and that in focus with the square of ``direct``: exactly th
 alone, within 0.02 dB with the presence cut, and within 0.3 dB with the bass held by 1.4 dB (pink
 noise). The effects run through every block whatever ``direct`` is, so that the music is the same
 however it is cut into blocks and however often it turns.
+
+What of the bed is heard at rest is its band MELODY_HZ, over its bass, where a melody is
+(melody_at_rest): the bass alone left was heard as a faint melody that "may well be a resting
+riff" (page 10, question 4, 2026-12-21), while the middle 14-19 dB under its usual level was
+heard as silence (#thatPOWER's breakdown, pages 5 and 8).
 """
 
 from collections.abc import Callable, Iterator
 
 import numpy as np
+from scipy.signal import butter, sosfilt
 
 from adamus import constants as c
 from adamus.realtime.filters import Filter, FilterChain
 from adamus.realtime.occlusion import transmission
 from adamus.realtime.presence import presence_cut
 from adamus.session_format import OCCLUSION, PRESENCE
-from adamus.song_analysis import k_filters
+from adamus.song_analysis import decibels, k_filters
 from adamus.song_library import FULL_SCALE
 
 EFFECTS: dict[str, Callable[[int], Filter]] = {PRESENCE: presence_cut, OCCLUSION: transmission}
 BASS_HZ = 150.0  # the bass of the bed, its kick in it (the octaves of 63 and 125 Hz), lies under
 PIECE = 2**18  # frames of a song measured at once, so that a whole song is never in memory twice
+MELODY_HZ = (BASS_HZ, 4000.0)
+MELODY_ORDER = 4  # of the Butterworth band pass that keeps it
 
 
 class RestEffects:
@@ -134,3 +142,26 @@ def pieces(
         parts = {name: stem[begin : begin + PIECE] / FULL_SCALE for name, stem in stems.items()}
         bed = np.asarray(sum(parts[name] * gain for name, gain in rest.items()))
         yield np.asarray(sum(parts.values())), bed
+
+
+def melody_at_rest(
+    stems: dict[str, np.ndarray], rest: dict[str, float], rate: int, makeup: float, bass: float,
+    beats: list[float],
+) -> np.ndarray:  # fmt: skip
+    """How loud the melody of the bed is heard at rest in each beat from each of ``beats`` (s) to
+    the next, in dB: its band MELODY_HZ, both channels as one, of the stems at their gains at rest
+    ``rest`` through the effects at rest, raised by ``makeup`` and its bass by ``bass``."""
+    effects = RestEffects(rate, makeup, bass)
+    band = np.asarray(butter(MELODY_ORDER, MELODY_HZ, btype="band", fs=rate, output="sos"))
+    state = np.zeros((len(band), 2))
+    edges = (np.asarray(beats) * rate).astype(int)
+    power = np.zeros(len(edges) - 1)
+    done = 0
+    for _, bed in pieces(stems, rest):
+        heard = effects.apply(bed, np.zeros(len(bed))).mean(axis=1)
+        melody, state = sosfilt(band, heard, zi=state)
+        beat = np.searchsorted(edges, done + np.arange(len(bed)), side="right") - 1
+        inside = (beat >= 0) & (beat < len(power))
+        power += np.bincount(beat[inside], melody[inside] ** 2, minlength=len(power))
+        done += len(bed)
+    return decibels(power / np.maximum(np.diff(edges), 1))

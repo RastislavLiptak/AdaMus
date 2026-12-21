@@ -1,6 +1,7 @@
 """rest_effects: the music at rest through its presence cut and its occlusion, raised by the
 makeup gains that keep its bed as loud as without them and its bass no louder than the song's,
-and in focus as it is; partly at rest as loud."""
+and in focus as it is; partly at rest as loud; and how loud the melody of its bed is heard at
+rest beat by beat."""
 
 import numpy as np
 import pytest
@@ -16,7 +17,9 @@ from adamus.realtime.rest_effects import (
     bass_shelf,
     direct_in,
     makeup_gains,
+    melody_at_rest,
 )
+from adamus.song_analysis import decibels
 from adamus.song_library import CHANNELS, FULL_SCALE
 from tests.support.filter_sounds import (
     RATE,
@@ -203,3 +206,18 @@ def test_the_makeup_gain_hears_the_bed_from_its_very_first_frame():
     click = np.zeros((round(SECONDS * RATE), CHANNELS), dtype=np.int16)
     click[0] = FULL_SCALE // 2
     assert gains({"bass": click}, {"bass": 1.0})[0] > 1.0
+
+
+def test_the_melody_at_rest_is_the_middle_of_the_bed_as_heard_there_beat_by_beat():
+    """A tone of 1 kHz in the bed at half its gain, silent in the second of two beats; under it
+    the bass of the bed, at 60 Hz, and the drums, out of the bed, loud all along: neither counts
+    for much."""
+    beats = [0.0, 1.0, 2.0]
+    middle = tone(1000.0, 2.0)
+    middle[RATE:] = 0.0
+    stems = {"piano": as_stem(0.3 * middle), "bass": as_stem(0.3 * tone(60.0, 2.0)),
+             "drums": as_stem(noise(seconds=2.0))}  # fmt: skip
+    found = melody_at_rest(stems, {"piano": 0.5, "bass": 0.5}, RATE, 1.0, 1.0, beats)
+    heard = at_rest(0.5 * stems["piano"] / FULL_SCALE, 1.0, 1.0).mean(axis=1)
+    assert found[0] == pytest.approx(float(decibels(np.mean(heard[:RATE] ** 2))), abs=0.5)
+    assert found[1] < found[0] - 20
