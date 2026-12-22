@@ -11,7 +11,8 @@ import soundfile
 from adamus import constants as c
 from adamus.errors import AdamusError
 from adamus.realtime import song_player
-from adamus.realtime.rest_effects import RestEffects, makeup_gains
+from adamus.realtime.makeup import MakeupGains, makeup_gains
+from adamus.realtime.rest_effects import RestEffects, bed_at_rest
 from adamus.realtime.song_player import SongPlayer, output_index
 from adamus.session_format import METER, METER_HZ, START, STEM_SOUND_SUFFIX, SWITCH, MusicFiles
 from adamus.song_analysis import rest_of
@@ -135,18 +136,18 @@ def test_the_effects_at_rest_raise_the_bed_by_its_makeup_gains(player, tmp_path,
     given = []
 
     class Given(RestEffects):
-        def __init__(self, rate: int, makeup: float, bass: float) -> None:
-            super().__init__(rate, makeup, bass)
-            given.append((makeup, bass))
+        def __init__(self, rate: int, stems: int, makeup: MakeupGains) -> None:
+            super().__init__(rate, stems, makeup)
+            given.append((stems, makeup))
 
     monkeypatch.setattr(song_player, "RestEffects", Given)
     song = tmp_path / "song"
     player.prepare(song)
-    rest = rest_of(analysis_in(song))
-    stems = stems_in(song, DEVICE_RATE)
-    assert given == [makeup_gains(stems, rest, DEVICE_RATE)]
-    assert given[0][0] > 1.0  # the bed loses loudness through the effects
-    assert given == [(player.makeup, player.bass)]  # told as the music starts
+    rest, stems = rest_of(analysis_in(song)), stems_in(song, DEVICE_RATE)
+    makeup = makeup_gains(stems, rest, bed_at_rest(stems, rest, DEVICE_RATE), DEVICE_RATE)
+    assert given == [(len(STEMS), makeup)]
+    assert makeup.makeup > 1.0  # the bed loses loudness through the effects
+    assert player.makeup == makeup  # told as the music starts
 
 
 def test_the_stems_of_the_bed_are_told_as_loud_as_the_song_plays_them_at_rest(player, tmp_path):

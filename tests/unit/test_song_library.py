@@ -36,6 +36,7 @@ from adamus.song_library import (
     loudness,
     recording_of,
     song_in,
+    sound_of,
     stem_file,
     stems_in,
     store,
@@ -573,3 +574,12 @@ def test_a_file_is_written_whole(tmp_path):
     assert json.loads(path.read_text()) == {"a": 2}
     assert [p.name for p in tmp_path.iterdir()] == ["kept.json"]
     assert not any(p.name.endswith(WRITING) for p in tmp_path.iterdir())
+
+
+def test_the_sound_of_stems_is_silent_before_they_begin_and_after_they_end():
+    stem = np.arange(1, 11, dtype=np.int16).repeat(2).reshape(-1, 2) * 100
+    whole = np.concatenate([np.zeros((5, 2)), stem / FULL_SCALE, np.zeros((5, 2))])
+    for begin, frames in ((0, 10), (-3, 5), (-3, 15), (-5, 2), (8, 6), (12, 3), (4, 0)):
+        found = sound_of([stem, stem], begin, frames)
+        assert found.shape == (2, frames, 2)
+        assert np.array_equal(found[1], whole[begin + 5 : begin + 5 + frames])

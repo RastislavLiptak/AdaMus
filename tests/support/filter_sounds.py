@@ -1,6 +1,8 @@
 """Sounds that the effects on the music are measured with [frames x CHANNELS] at RATE, and how
 they are measured."""
 
+from collections.abc import Callable
+
 import numpy as np
 
 from adamus.song_analysis import DECIBELS, k_weighted
@@ -9,6 +11,7 @@ from adamus.song_library import CHANNELS, FULL_SCALE
 RATE = 48000
 SECONDS = 4.0
 NOISE_PEAK = 0.3
+MOST_FRAMES = 3000  # in a block of in_blocks
 
 
 def tone(hz: float, seconds: float = 1.0) -> np.ndarray:
@@ -35,6 +38,18 @@ def loudness_db(sound: np.ndarray) -> float:
     """As BS.1770 weighs it: the K-weighted power of each channel, added."""
     channels = [np.mean(k_weighted(channel, RATE) ** 2) for channel in sound.T]
     return float(DECIBELS * np.log10(np.sum(channels)))
+
+
+def in_blocks(effect: Callable[[np.ndarray], np.ndarray], sound: np.ndarray) -> np.ndarray:
+    """``sound`` [stems x frames x CHANNELS] through ``effect`` in blocks of any size, up to
+    MOST_FRAMES."""
+    heard, done = [], 0
+    for size in np.random.default_rng(1).integers(1, MOST_FRAMES, size=sound.shape[1]):
+        if done == sound.shape[1]:
+            break
+        heard.append(effect(sound[:, done : done + size]))
+        done += heard[-1].shape[1]
+    return np.concatenate(heard, axis=1)
 
 
 def as_stem(sound: np.ndarray) -> np.ndarray:

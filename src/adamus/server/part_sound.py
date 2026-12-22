@@ -2,8 +2,8 @@
 tracks marked sound like, and nothing else; silence where none of them sounds.
 
 The music is its recording, in which every stem is heard: with it marked, it plays alone. A stem
-is the sound it played, before the effects at rest, which act on the music as a whole and are
-tracks of their own that make no sound; it is heard in its clips, as the timeline shows it, and
+is the sound it played, before the effects at rest, which are tracks of their own that make
+no sound; it is heard in its clips, as the timeline shows it, and
 is silent between them, where it played too quietly to be heard among the others. Stems marked
 together play together. A part over no sound, as over the EEG only, is silence as long as it
 lasts. A session from before the stems were recorded one by one plays its music only.

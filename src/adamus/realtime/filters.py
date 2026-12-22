@@ -5,9 +5,15 @@ import numpy as np
 from numpy.typing import ArrayLike
 from scipy.signal import lfilter
 
+from adamus.song_analysis import power_of
 from adamus.song_library import CHANNELS
 
 Filter = tuple[ArrayLike, ArrayLike]  # its numerator and denominator
+
+
+def amplitude(gain_db: float) -> float:
+    """What a gain of ``gain_db`` scales a sound by."""
+    return float(np.sqrt(power_of(np.asarray(gain_db))))
 
 
 class FilterChain:

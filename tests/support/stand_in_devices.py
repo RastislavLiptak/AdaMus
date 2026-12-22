@@ -11,6 +11,7 @@ from brainflow.board_shim import BoardShim
 from adamus.config import Board
 from adamus.errors import AdamusError
 from adamus.realtime.eeg_source import electrodes_of_headset
+from adamus.realtime.makeup import MakeupGains
 from adamus.realtime.rest_effects import direct_in
 from adamus.realtime.song_mixer import Decision
 from adamus.session_format import (
@@ -28,8 +29,7 @@ from tests.support.stand_in_songs import ARTIST, SONG, place_song
 from tests.support.synthetic_songs import STEMS
 
 MUSE_2 = 38  # BrainFlow board id
-MAKEUP = 1.25  # how much its bed is raised at rest
-BASS = 1.1  # and how much the bass of that bed
+MAKEUP = MakeupGains(makeup=1.25, low_end=1.1, bass=0.9)  # how much its bed is raised at rest
 NUDGE_S = 1e-6  # every reading of the stand-in clock moves it on by this much
 CHUNK = 64  # samples a poll of a stand-in source delivers at most
 MUSIC_RATE = 8000  # Hz of what the stand-in music records
@@ -172,12 +172,8 @@ class StandInMusic:
         return rest_of_song()
 
     @property
-    def makeup(self) -> float:
+    def makeup(self) -> MakeupGains:
         return MAKEUP
-
-    @property
-    def bass(self) -> float:
-        return BASS
 
     def start(self, files: MusicFiles) -> float:
         self.started += 1

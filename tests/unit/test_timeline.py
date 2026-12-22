@@ -35,6 +35,7 @@ from tests.support.finished_sessions import CONTEXT, FS, H, N
 from tests.support.synthetic_songs import STEMS
 
 ELECTRODES = list(c.DETECTOR_ELECTRODES)
+EFFECTS = ["leveler", "envelope_smearing", "presence", "occlusion"]  # at rest, in their order
 MARKED = "INFO adamus: a line the test wrote"
 
 
@@ -65,15 +66,17 @@ def test_the_tracks_in_their_order_in_their_groups(tracks, played):
     groups = [(group.title, [t.id for t in group.tracks]) for group in tracks.timeline.groups]
     assert groups == [
         ("Music", ["music"]), ("Stems", ["stem-drums", "stem-bass", "stem-vocals", "stem-other"]),
-        ("Effects", ["presence", "occlusion"]), ("Focus", ["detection"]),
+        ("Effects", EFFECTS), ("Focus", ["detection"]),
         ("EEG", [f"signal-{name}" for name in electrodes]),
     ]  # fmt: skip
     tints = [group.colour for group in tracks.timeline.groups]
     assert tints == ["pink", "pink", "pink", "purple", "teal"]  # the music, ..., the detection
-    shown = ("music", "presence", "occlusion", "detection")
+    shown = ("music", *EFFECTS, "detection")
     titles = [(t.title, t.caption) for t in every_track(tracks) if t.id in shown]
     assert titles == [
         ("Music", "faded: the state it followed"),
+        ("Leveler", "0 none, 1 fully leveled"),
+        ("Envelope Smearing", "0 none, 1 fully smeared"),
         ("Presence Cut", "0 none, 1 fully cut"),
         ("Occlusion", "0 unoccluded, 1 fully occluded"),
         ("Detection", "chance of focus under the protocol"),
@@ -194,13 +197,13 @@ def test_a_stem_switched_off_for_a_moment_has_no_clip_then(copied):
 
 
 def test_how_far_the_music_was_through_its_effects_is_held_from_one_change_to_the_next(copied):
-    """Each effect at rest its own track, the presence cut first, as the music goes through them."""
+    """Each effect at rest its own track, in the order the music goes through them."""
     measured = np.concatenate([np.ones(150), np.linspace(1, 0, 4), np.zeros(46), np.ones(20)])
     measured.astype(np.float32).tofile(copied / c.FILE_REST_EFFECTS)
     tracks = session_tracks(copied)
     start = by_id(tracks)["music"].start_s
-    assert effects_drawn(copied) == ["presence", "occlusion"]
-    for effect in ("presence", "occlusion"):
+    assert effects_drawn(copied) == EFFECTS
+    for effect in EFFECTS:
         track = by_id(tracks)[effect]
         steps = [(round(s.start_s - start, 2), round(s.end_s - start, 2), round(s.value, 3))
                  for s in track.steps]  # fmt: skip
@@ -225,6 +228,17 @@ def test_an_empty_measure_of_the_effects_has_no_group_and_one_of_a_row_has_one_s
 def test_a_session_without_its_measure_of_the_effects_has_no_group(copied):
     (copied / c.FILE_REST_EFFECTS).unlink()
     assert effects_drawn(copied) is None
+
+
+def test_a_session_shows_the_effects_its_music_went_through_and_no_later_ones(copied):
+    """As the sessions of before the leveler and the envelope smearing."""
+    lines = (copied / c.FILE_EVENTS).read_text().splitlines()
+    events = [json.loads(line) for line in lines]
+    for event in events:
+        if event["type"] == EVENT_MUSIC_START:
+            event["effects"] = ["presence", "occlusion"]
+    (copied / c.FILE_EVENTS).write_text("".join(json.dumps(event) + "\n" for event in events))
+    assert effects_drawn(copied) == ["presence", "occlusion"]
 
 
 def test_a_session_from_before_the_effects_were_named_went_through_its_occlusion_alone(copied):
@@ -629,9 +643,9 @@ def test_every_event_lies_at_the_samples_received_when_it_happened_as_a_console_
         assert line.text.startswith(event["type"])
     texts = [line.text for line in lines]
     assert (
-        "MUSIC_START rest=bass:0.89,other:0.89 makeup=1.25 bass=1.1 effects=presence,occlusion"
-        in texts
-    )
+        "MUSIC_START rest=bass:0.89,other:0.89 makeup=1.25 low_end=1.1 bass=0.9 "
+        "effects=leveler,envelope_smearing,presence,occlusion"
+    ) in texts
     assert "MUSIC_END dropouts=0" in texts
     block = next(line.text for line in lines if line.text.startswith("BLOCK_START"))
     assert block == "BLOCK_START index=0 label=REST marker=1"  # what it holds, field by field

@@ -53,7 +53,9 @@ from adamus.server.api_models import (
     TrackGroup,
 )
 from adamus.session_format import (
+    ENVELOPE_SMEARING,
     EVENT_ERROR,
+    LEVELER,
     METER,
     METER_HZ,
     MUSIC_STARTS,
@@ -76,6 +78,7 @@ STEM_PREFIX = "stem-"  # then the name of the stem
 # began where the song jumped: half a row, as a row ends where the next begins to a frame.
 SEAM_S = 0.5 / METER_HZ
 TITLES = {MUSIC: "Music", DETECTION: "Detection", CONTROL: "Music Control",
+          LEVELER: "Leveler", ENVELOPE_SMEARING: "Envelope Smearing",
           PRESENCE: "Presence Cut", OCCLUSION: "Occlusion"}  # fmt: skip
 # the groups of the tracks, from the top: what was heard, the stems it was heard in, the effects
 # it went through at rest, the focus that steered it, the EEG the focus was found in
@@ -87,6 +90,8 @@ GROUP_COLOURS: dict[str, Colour] = {
     EFFECTS_GROUP: "pink",
 }  # fmt: skip
 CAPTIONS = {DETECTION: "chance of focus under the protocol", CONTROL: "the state it followed",
+            LEVELER: "0 none, 1 fully leveled",
+            ENVELOPE_SMEARING: "0 none, 1 fully smeared",
             PRESENCE: "0 none, 1 fully cut",
             OCCLUSION: "0 unoccluded, 1 fully occluded"}  # fmt: skip
 SIGNAL_UNIT = "µV"

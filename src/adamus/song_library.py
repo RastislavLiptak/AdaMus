@@ -135,6 +135,17 @@ def stems_in(folder: Path, rate: int) -> dict[str, np.ndarray]:
     return dict(zip(files, decoded(list(files.values()), rate, "int16"), strict=True))
 
 
+def sound_of(stems: list[np.ndarray], begin: int, frames: int) -> np.ndarray:
+    """``frames`` frames of ``stems`` (16-bit) from ``begin`` on [stems x frames x CHANNELS],
+    silent before they begin and after they end."""
+    sound = np.zeros((len(stems), frames, CHANNELS))
+    first = max(0, -begin)
+    for stem, into in zip(stems, sound, strict=True):
+        there = stem[begin + first : max(0, begin + frames)] / FULL_SCALE
+        into[first : first + len(there)] = there
+    return sound
+
+
 def loudness(
     mixture: np.ndarray, stems: dict[str, np.ndarray], unheard: dict[str, list[list[float]]]
 ) -> tuple[list[float], dict[str, list[float | None]]]:

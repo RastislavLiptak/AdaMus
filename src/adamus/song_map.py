@@ -16,7 +16,7 @@ verse jumping late into the song, pages 5 and 6). None lands before the intro ha
 would start the song again, nor less than LEAST_JUMP bars away, which is not worth it; none leaves
 a bar the song does not play (past its seam).
 
-The bed is heard at rest in a bar where its melody at rest (realtime.rest_effects.melody_at_rest),
+The bed is heard at rest in a bar where its melody at rest (realtime.rest_melody),
 in its second loudest beat, so that a riff with a rest in it is not thin, is SILENT_DB under its
 median bar at most (heard as silence 14-19 dB under, as a faint melody 6 dB under, pages 8 and 10),
 or where it stops: it plays a beat as loud and is silent (MOSTLY unheard) in every beat it is

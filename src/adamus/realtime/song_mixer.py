@@ -3,16 +3,18 @@ beat without end, and the state the music follows changes which of its stems are
 Sound Drive mixed its songs, and whether the music steps back at rest (realtime.rest_effects).
 
 In focus every stem plays as the song was mixed; at rest only its bed (song_analysis.rest_of), so
-that the rest of the music is always there. A switch of the state moves the instruments over the
-beat after it, each gain on an equal-power curve (its power goes in a straight line) from wherever
-it is, so that a switch back during a move goes back smoothly; the way on is planned anew from the
-beat that plays. Where the conductor carries the band through a break of the bed at rest, the
-instruments stay as in focus until it ends.
+that the rest of the music is always there. A switch of the state moves the instruments from the
+beat after it, out over that beat and in over COME_IN_BEATS, from wherever they are, so that a
+switch back during a move goes back smoothly; the way on is planned anew from the beat that plays.
+What comes in rises on a raised cosine, gently at first: on an equal-power curve (its power goes in
+a straight line), the steepest at its start, focus was heard to come in with a kick (2026-12-22).
+What goes out falls on the equal-power curve. Where the conductor carries the band through a break
+of the bed at rest, the instruments stay as in focus until it ends.
 
-At a switch to focus the vocals come in at once with the instruments, over the beat, in the middle
-of a line if one is sung: the owner asked for it on the sessions of 2026-12-08, picked it blind
-(page 1 k2) and heard the music without them 3.2 s as a fault (page 9 w3). After a jump they come in
-where a line begins within LINE_WAIT_S, just before it, else at the next gap between words, never
+At a switch to focus the vocals come in at once with the instruments, as fast, in the middle of a
+line if one is sung: the owner asked for it on the sessions of 2026-12-08, picked it blind (page 1
+k2) and heard the music without them 3.2 s as a fault (page 9 w3). After a jump they come in where a
+line begins within LINE_WAIT_S, just before it, else at the next gap between words, never
 within a word. They go out in a pause between phrases within OUT_WAIT_S, over VOCAL_FADE_S at most,
 or with none so near fade over SLOW_FADE_S from the beat instead; a change still waiting for its
 pause is called off, or planned anew, when what they are to play changes meanwhile. Where the rest
@@ -31,13 +33,14 @@ sounds alike (song_map), and the two add up to as loud as either. The beat jumpe
 where its music lies as the music of the beat left (song_timing), not from the grid. The way ahead
 is planned at least AHEAD_S on, so that the pauses of the vocals are known along it.
 
-At rest the music goes through its effects at rest (realtime.rest_effects: its presence cut and its
-occlusion), in focus through none. They lift over the beat the instruments come in at, the direct
-path rising on their equal-power curve, so that the music is clear as soon as they are heard; they
-set in over SET_IN_S from the beat they leave at, slower, the share through them rising on that
-curve (Share), so that the high frequencies fall from the beat on, evenly in decibels, and vocals
-still singing on to their pause sink into the music with them. They turn from wherever they are, as
-the gains do. How far they are in is recorded.
+At rest the music goes through its effects at rest (realtime.rest_effects), in focus through none.
+They lift as the instruments come in, the direct path rising on their curve, so that the music is
+clear as soon as they are heard; they set in over SET_IN_S from the beat they leave at, slower, the
+share through them rising on the equal-power curve (Share), so that the high frequencies fall from
+the beat on, evenly in decibels, and vocals still singing on to their pause sink into the music with
+them. They turn from wherever they are, as the gains do. How far they are in is recorded. They hear
+the song a little ahead of the output, on the way it is planned to go on: no further than into the
+beat after the one that plays, which no switch changes.
 
 It is driven by the output: each call renders the next frames, of any number, the same audio
 whatever they are cut into; it measures each stem as it played it (session_format.METER), where in
@@ -66,10 +69,13 @@ from adamus.session_format import (
     VOCALS_CHANGE,
 )
 from adamus.song_analysis import Analysis, rest_of, rest_silences
-from adamus.song_library import CHANNELS, FULL_SCALE
+from adamus.song_library import CHANNELS, sound_of
 from adamus.song_map import BREAK_S, SongMap
 from adamus.stems import VOICE, gain_of
 
+# Focus comes in over 0.8 to 1.3 s in the songs of the library, about as long as editors bring music
+# back up after speech; over one beat, 3 dB from all there within 0.3 s, it startled (2026-12-22).
+COME_IN_BEATS = 2
 VOCAL_FADE_S = 0.1
 LINE_WAIT_S = 3.0
 LEAD_S = 0.05  # the vocals are in this long before the line or the word they come in at
@@ -113,7 +119,8 @@ class Measured(NamedTuple):
 @dataclass(frozen=True)
 class Move:
     """A gain going from ``start`` to ``end`` over ``length`` frames of the output from frame
-    ``begin`` of it, on an equal-power curve; before it ``start``, after it ``end``."""
+    ``begin`` of it, up on a raised cosine and down on an equal-power curve; before it ``start``,
+    after it ``end``."""
 
     begin: int
     length: int
@@ -121,20 +128,25 @@ class Move:
     end: float
 
     def at(self, frames: np.ndarray | int) -> np.ndarray:
-        x = np.clip((frames - self.begin) / self.length, 0.0, 1.0)
-        return np.sqrt(self.start**2 * (1 - x) + self.end**2 * x)
+        x = self.gone(frames)
+        if self.end > self.start:
+            return self.end - (self.end - self.start) * (1 + np.cos(np.pi * x)) / 2
+        return equal_power(self.start, self.end, x)
+
+    def gone(self, frames: np.ndarray | int) -> np.ndarray:
+        """How much of its length is over at ``frames`` of the output, 0 to 1."""
+        return np.clip((frames - self.begin) / self.length, 0.0, 1.0)
 
 
 class Share(Move):
     """The share of the music heard on the direct path (realtime.rest_effects) going from ``start``
-    to ``end``: what comes in rising on the equal-power curve, the direct path as the effects at
-    rest lift and the share through them, the rest of it, as they set in."""
+    to ``end``: rising as the instruments do, as the effects at rest lift; as they set in, the share
+    through them, the rest of it, rises on the equal-power curve."""
 
     def at(self, frames: np.ndarray | int) -> np.ndarray:
         if self.end >= self.start:
             return super().at(frames)
-        through = Move(self.begin, self.length, 1 - self.start, 1 - self.end)
-        return 1 - through.at(frames)
+        return 1 - equal_power(1 - self.start, 1 - self.end, self.gone(frames))
 
 
 class Mixer:
@@ -171,6 +183,8 @@ class Mixer:
         self._played: list[np.ndarray] = []  # how each stem sounded [frames x stems x 2]
         self.decisions: queue.SimpleQueue[Decision] = queue.SimpleQueue()
         self._plan()
+        self._coming = self._sound(0, rest_effects.ahead)  # from now on, as the effects heard it
+        rest_effects.hear_ahead(self._coming)
         self._decide(START)
 
     @property
@@ -241,9 +255,9 @@ class Mixer:
         """The frame of the output the beat that plays ends at."""
         return self._rendered + self._end(self._route[0].beat) - self._at
 
-    def _fade_begins(self) -> int:
-        """The frame of the output the fade into the beat jumped to begins at."""
-        return self._beat_ends() - self._fade
+    def _lasts(self, beats: int) -> int:
+        """How many frames of the output the next ``beats`` of the way ahead last from now."""
+        return sum(length for *_, length in self._pieces()[:beats])
 
     def _pieces(self) -> list[tuple[int, int, int]]:
         """The way ahead from now, piece by piece: where each begins in the output and in the
@@ -257,43 +271,46 @@ class Mixer:
     # --- rendering --------------------------------------------------------------------------
 
     def _next_event(self) -> int:
-        """The next frame of the output where something happens: a beat, the fade before a
-        jump, or the vocals' change due."""
-        events = [self._beat_ends()]
-        if self._jumps_next() and self._fade_begins() > self._rendered:
-            events.append(self._fade_begins())
-        if self._vocals_due is not None:
-            events.append(self._vocals_due[0])
-        return min(events)
+        """The next frame of the output where something happens: a beat, or the vocals' change
+        due."""
+        if self._vocals_due is None:
+            return self._beat_ends()
+        return min(self._beat_ends(), self._vocals_due[0])
 
     def _mix(self, part: np.ndarray) -> None:
         count = len(part)
         frames = self._rendered + np.arange(count)
-        fade = self._fading(count)
-        played = []
-        for name, stem in self._stems.items():
-            gain = (self._moves[name].at(frames) / FULL_SCALE)[:, None]
-            sound = stem[self._at : self._at + count] * gain
-            if fade is not None:
-                into, leaving, coming = fade
-                sound = sound * leaving + from_frame(stem, into, count) * gain * coming
-            part += sound
-            played.append(sound)
-        part[:] = self._rest_effects.apply(part, self._direct.at(frames))
+        coming = self._sound(self._rendered + self._rest_effects.ahead, count)
+        on = np.concatenate([self._coming, coming], axis=1)
+        self._coming = on[:, count:]
         moves = [self._moves[name] for name in self._stems]
+        gains = np.stack([move.at(frames) for move in moves])
+        played = on[:, :count] * gains[:, :, None]
+        direct = self._direct.at(frames)
+        part[:] = self._rest_effects.apply(played.sum(axis=0), coming, gains, direct)
         self._meter.measure(played, frames, moves, self._direct, self._at)
-        self._played.append(np.stack(played, axis=1, dtype=np.float32))
+        self._played.append(np.swapaxes(played, 0, 1).astype(np.float32))
 
-    def _fading(self, count: int) -> tuple[int, np.ndarray, np.ndarray] | None:
-        """Within the fade into the beat jumped to, for the next ``count`` frames: the frame of
-        the song the beat coming in is at, and how much of the one leaving and of the one coming
-        is heard [count x 1]; None outside it."""
-        if not (self._jumps_next() and self._rendered >= self._fade_begins()):
-            return None
-        left = self._beat_ends() - self._rendered  # frames of the fade still to come
-        coming = ((self._fade - left + np.arange(1, count + 1)) / self._fade)[:, None]
-        into = self._begin(self._route[0], self._route[1]) - left
-        return into, 1 - coming, coming
+    def _sound(self, begin: int, count: int) -> np.ndarray:
+        """How the stems sound from frame ``begin`` of the output, on the way ahead, for ``count``
+        frames, before their gains [stems x frames x CHANNELS]; before a jump the beat it leaves
+        fades out and the one it goes to in."""
+        stems = list(self._stems.values())
+        sound = np.zeros((len(stems), count, CHANNELS))
+        for (out, song, length), (cut, into, _) in itertools.pairwise(self._pieces()):
+            first, last = max(begin, out), min(begin + count, cut)
+            if out >= begin + count:
+                break
+            if first >= last:
+                continue
+            piece = sound_of(stems, song + first - out, last - first)
+            if into != song + length:  # the song jumps
+                left = cut - np.arange(first, last)  # frames to the jump
+                coming = np.clip((self._fade - left + 1) / self._fade, 0.0, 1.0)[:, None]
+                piece *= 1 - coming
+                piece += sound_of(stems, into - (cut - first), last - first) * coming
+            sound[:, first - begin : last - begin] = piece
+        return sound
 
     def _happen(self) -> None:
         """Whatever happens at the frame of the output the music has come to."""
@@ -317,20 +334,20 @@ class Mixer:
 
     def _on_beat(self, switched: bool) -> None:
         """What the instruments are to play, the state ``switched`` at this beat or not, moves
-        them over this beat, and the vocals follow at their next pause."""
+        them from this beat on, and the vocals follow at their next pause."""
         wanted = self._route[0].state
         carrying = self._route[0].carrying_to is not None  # at rest only
         if self._carrying and not carrying and wanted != c.FOCUS:
             self._decide(INSTRUMENTS_CHANGE)
         self._carrying = carrying
-        length = self._end(self._route[0].beat) - self._at
+        leaving, coming = self._lasts(1), self._lasts(COME_IN_BEATS)
         for name in self._stems:
             gain = gain_of(name, c.FOCUS if carrying else wanted, self.rest)
             if name != VOICE and gain != self._moves[name].end:
-                self._move(name, gain, length)
+                self._move(name, gain, coming if gain > self._moves[name].end else leaving)
         direct = direct_in(wanted)
         if direct != self._direct.end:
-            frames = length if direct > self._direct.end else round(SET_IN_S * self._rate)
+            frames = coming if direct > self._direct.end else round(SET_IN_S * self._rate)
             self._direct = toward(self._direct, direct, self._rendered, frames)
         if VOICE in self._stems:
             self._plan_vocals(gain_of(VOICE, wanted, self.rest), switched)
@@ -351,9 +368,10 @@ class Mixer:
             self._go_out()
 
     def _vocals_fading(self) -> bool:
-        """Whether the vocals are on their way over more than a change within a pause takes."""
+        """Whether the vocals are on their way out over more than a change within a pause takes."""
         move, quick = self._moves[VOICE], round(VOCAL_FADE_S * self._rate)
-        return self._rendered < move.begin + move.length and move.length > quick
+        on_the_way = self._rendered < move.begin + move.length
+        return on_the_way and move.end < move.start and move.length > quick
 
     def _go_out(self) -> None:
         """The vocals out in the next pause within OUT_WAIT_S, else fading from the beat, and out
@@ -397,12 +415,12 @@ class Mixer:
         return breaks[0][1] if breaks and breaks[0][0] < out else None
 
     def _come_in(self, gain: float, switched: bool) -> None:
-        """The vocals in at ``gain``: over this beat where the state has ``switched`` at it, else
+        """The vocals in at ``gain``: over COME_IN_BEATS where the state has ``switched``, else
         just before the next line within LINE_WAIT_S or the next word; before a jump only where
         they sing OUT_WAIT_S at least and a gap between words is left before it to go out in,
         never to fade out within words, else after it."""
         if switched:
-            self._change_vocals(self._end(self._route[0].beat) - self._at, gain)
+            self._change_vocals(self._lasts(COME_IN_BEATS), gain)
             return
         cut, sung = self._cut_ahead(), OUT_WAIT_S * self._rate
         lead = round((VOCAL_FADE_S + LEAD_S) * self._rate)
@@ -509,13 +527,13 @@ class StemMeter:
         return taken
 
     def measure(
-        self, played: list[np.ndarray], frames: np.ndarray, gains: list[Move], direct: Move,
+        self, played: np.ndarray, frames: np.ndarray, gains: list[Move], direct: Move,
         song_frame: int,
     ) -> None:  # fmt: skip
-        """Each stem as ``played`` on ``frames`` of the output [frames x CHANNELS], at the
+        """Each stem as ``played`` on ``frames`` of the output [stems x frames x CHANNELS], at the
         ``gains`` it played at, the music heard on the direct path as much as ``direct`` says, the
         first of the frames played from ``song_frame`` of the song and the rest on from there."""
-        mono = [sound.mean(axis=1) for sound in played]  # measured as one channel
+        mono = played.mean(axis=2)  # measured as one channel
         done = 0
         for _ in range(len(frames)):  # each turn measures at least a frame
             if done == len(frames):
@@ -544,11 +562,10 @@ class StemMeter:
         return round(row * self._rate / METER_HZ)
 
 
-def from_frame(stem: np.ndarray, frame: int, count: int) -> np.ndarray:
-    """``count`` frames of ``stem`` from ``frame``, silent before its start."""
-    before = max(0, -frame)
-    return np.concatenate([np.zeros((min(before, count), stem.shape[1]), dtype=stem.dtype),
-                           stem[max(frame, 0) : max(frame + count, 0)]])  # fmt: skip
+def equal_power(start: float, end: float, x: np.ndarray) -> np.ndarray:
+    """The gain ``x`` of the way, 0 to 1, from ``start`` to ``end``, its power going in a straight
+    line."""
+    return np.sqrt(start**2 * (1 - x) + end**2 * x)
 
 
 def toward[Moving: Move](move: Moving, end: float, at: int, frames: int) -> Moving:

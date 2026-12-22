@@ -25,6 +25,7 @@ from adamus.errors import AdamusError
 from adamus.protocol import block_spans
 from adamus.realtime.clock import Clock, TimeSource
 from adamus.realtime.eeg_source import HeadsetSource, RecordingSource
+from adamus.realtime.makeup import MakeupGains
 from adamus.realtime.recent_samples import RecentSamples
 from adamus.realtime.rest_effects import EFFECTS
 from adamus.realtime.session_recorder import SessionRecorder
@@ -112,10 +113,7 @@ class Music(Protocol):
     def rest(self) -> dict[str, float]: ...  # how loud the stems that play at rest play there
 
     @property
-    def makeup(self) -> float: ...  # how much the bed is raised at rest
-
-    @property
-    def bass(self) -> float: ...  # how much the bass of the bed is raised at rest
+    def makeup(self) -> MakeupGains: ...  # how much the bed is raised at rest
 
     @property
     def dropouts(self) -> int: ...  # blocks the output played before they were ready
@@ -254,7 +252,7 @@ class Session:
         self._music_began = devices.music.start(recorder.music)
         self._recorder.event(
             EVENT_MUSIC_START, self._music_began, self._received, rest=devices.music.rest,
-            makeup=devices.music.makeup, bass=devices.music.bass, effects=list(EFFECTS),
+            **devices.music.makeup._asdict(), effects=EFFECTS,
         )  # fmt: skip
         self._record_music()
         self._stage = STAGE_LOOP

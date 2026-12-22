@@ -24,7 +24,9 @@ import sounddevice
 import soundfile
 
 from adamus.errors import AdamusError
-from adamus.realtime.rest_effects import RestEffects, makeup_gains, melody_at_rest
+from adamus.realtime.makeup import NO_MAKEUP, makeup_gains
+from adamus.realtime.rest_effects import RestEffects, bed_at_rest
+from adamus.realtime.rest_melody import melody_at_rest
 from adamus.realtime.song_mixer import Decision, Measured, Mixer
 from adamus.session_format import SOUND_FORMAT, MusicFiles
 from adamus.song_analysis import Analysis, rest_of
@@ -63,8 +65,7 @@ class SongPlayer:
         self._outputs = outputs  # the names of the outputs the Mac has now
         self._mixer: Mixer | None = None
         self._index = self._rate = 0  # of the output, and its rate, once prepared
-        self.makeup = 1.0  # how much the bed of the song is raised at rest, once prepared
-        self.bass = 1.0  # and how much the bass of that bed is raised
+        self.makeup = NO_MAKEUP  # how much the bed of the song is raised at rest, once prepared
         self._stream: sounddevice.OutputStream | None = None
         # what was played and what the mixer measured, block by block; None ends the recording
         self._recording: queue.SimpleQueue[tuple[np.ndarray, Measured] | None] = queue.SimpleQueue()
@@ -81,9 +82,11 @@ class SongPlayer:
         self._rate = int(sounddevice.query_devices(self._index)["default_samplerate"])
         self._library.copy(self._song_id, song)
         stems, analysis = stems_in(song, self._rate), analysis_in(song)
-        self.makeup, self.bass = makeup_gains(stems, rest_of(analysis), self._rate)
-        song_map = song_map_of(stems, analysis, self._rate, self.makeup, self.bass)
-        effects = RestEffects(self._rate, self.makeup, self.bass)
+        rest = rest_of(analysis)
+        bed = bed_at_rest(stems, rest, self._rate)
+        self.makeup = makeup_gains(stems, rest, bed, self._rate)
+        song_map = song_map_of(stems, analysis, self._rate)
+        effects = RestEffects(self._rate, len(stems), self.makeup)
         self._mixer = Mixer(stems, self._rate, analysis, effects, song_map)
 
     @property
@@ -201,12 +204,10 @@ class SongPlayer:
             self._failure = f"The music could not be recorded: {type(failure).__name__}: {failure}"
 
 
-def song_map_of(
-    stems: dict[str, np.ndarray], analysis: Analysis, rate: int, makeup: float, bass: float
-) -> SongMap:
-    """What the music may do in the song ``analysis`` tells (song_map), its ``stems`` at ``rate``
-    heard at rest through the effects at rest, raised by ``makeup`` and its bass by ``bass``."""
-    melody = melody_at_rest(stems, rest_of(analysis), rate, makeup, bass, analysis.beats)
+def song_map_of(stems: dict[str, np.ndarray], analysis: Analysis, rate: int) -> SongMap:
+    """What the music may do in the song ``analysis`` tells (song_map), its ``stems`` at
+    ``rate``."""
+    melody = melody_at_rest(stems, rest_of(analysis), rate, analysis.beats)
     return map_of(analysis, band_of(stems), rate, melody)
 
 

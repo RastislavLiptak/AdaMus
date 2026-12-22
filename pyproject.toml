@@ -19,6 +19,7 @@ dependencies = [
     "fastapi==0.162.0",
     "librosa==1.0.0",
     "ml-collections==1.1.0",  # the configuration of the separation, as its package reads it
+    "numba==0.68.1",  # compiles the leveler, which goes by each sample after the one before
     "numpy==2.3.5",
     "pydantic==2.14.3",
     "pyyaml==6.0.3",
