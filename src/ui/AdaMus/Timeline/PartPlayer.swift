@@ -1,7 +1,7 @@
-// The sound of a part marked, played apart from the timeline: only where the part and the sound
-// overlap, cut out of the sound as a sound of its own, played to its end, and from its start
-// again once there; where it is, in seconds of the session, for its controls and for the
-// playhead across the part's tracks, which also put it.
+// The sound of a part marked, as the program makes it: what the tracks marked sound like and
+// nothing else, silence where none of them sounds (server.part_sound); played apart from the
+// timeline, to its end, and from its start again once there; where it is, in seconds of the
+// session, for its controls and for the playhead across the part's tracks, which also put it.
 import AVFoundation
 import Observation
 
@@ -16,38 +16,38 @@ final class PartPlayer {
     private(set) var playing = false
     /// Why it cannot be played, once it is known that it cannot.
     private(set) var problem: String?
-    private let url: URL
-    private let soundStart: Double
+    /// Where the sound is kept while it is played: a player plays a file.
+    let file = FileManager.default.temporaryDirectory.appending(path: "AdaMus Part \(UUID().uuidString).wav")
     private var timeObserver: Any?
     private var endObserver: (any NSObjectProtocol)?
 
     static let look = CMTime(value: 1, timescale: 60)
+    static let unplayable = "The sound of this part cannot be played."
 
-    /// The sound of ``part``, if it is over the sound ``audio`` at ``url`` (over every track, or
-    /// over its track) and they overlap.
-    init?(part: MarkedPart, audio: AudioTrack?, url: URL?) {
-        guard let audio, let url, part.tracks?.contains(audio.id) ?? true else { return nil }
-        start = max(part.startS, audio.startS)
-        end = min(part.endS, audio.startS + audio.durationS)
-        guard end > start else { return nil }
-        self.url = url
-        soundStart = audio.startS
+    /// The part ``part`` as far as it lies in a session from ``first`` to ``last`` (seconds), as
+    /// the program makes its sound.
+    init(part: MarkedPart, within first: Double, _ last: Double) {
+        start = max(part.startS, first)
+        end = min(part.endS, last)
         time = start
     }
 
-    /// Cut the part out of the sound and give it to the player.
-    func load() async {
+    /// The sound of the part, as ``sound`` reads it, given to the player, where the part was put
+    /// meanwhile; a sound the player cannot play is said so.
+    func load(_ sound: () async throws -> Data) async {
         do {
-            let source = AVURLAsset(url: url)
-            guard let track = try await source.loadTracks(withMediaType: .audio).first else {
-                throw CannotPlay()
+            let read = try await sound()
+            try Task.checkCancellation()  // stopped meanwhile: nothing to keep
+            try read.write(to: file)
+            let asset = AVURLAsset(url: file)
+            guard try await asset.load(.isPlayable) else {
+                problem = Self.unplayable
+                return
             }
-            let part = AVMutableComposition()
-            let cut = CMTimeRange(start: Self.seconds(start - soundStart), end: Self.seconds(end - soundStart))
-            try part.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)?
-                .insertTimeRange(cut, of: track, at: .zero)
-            let item = AVPlayerItem(asset: part)
+            try Task.checkCancellation()
+            let item = AVPlayerItem(asset: asset)
             player.replaceCurrentItem(with: item)
+            seek(to: time)
             endObserver = NotificationCenter.default.addObserver(
                 forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main
             ) { [weak self] _ in
@@ -86,14 +86,16 @@ final class PartPlayer {
         player.seek(to: Self.seconds(self.time - start), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
-    /// It no longer plays, nor tells where it is.
+    /// It no longer plays, nor tells where it is, nor keeps its sound.
     func stop() {
         player.pause()
+        player.replaceCurrentItem(with: nil)
         playing = false
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         timeObserver = nil
         endObserver = nil
+        try? FileManager.default.removeItem(at: file)  // none, if it was never read
     }
 
     /// The player is at ``seconds`` into the part.
@@ -103,9 +105,5 @@ final class PartPlayer {
 
     private static func seconds(_ seconds: Double) -> CMTime {
         CMTime(seconds: seconds, preferredTimescale: 1000)
-    }
-
-    struct CannotPlay: LocalizedError {
-        var errorDescription: String? { "The sound of the part could not be read." }
     }
 }

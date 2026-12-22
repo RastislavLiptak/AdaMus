@@ -7,6 +7,8 @@ import pytest
 
 from adamus import constants as c
 from adamus.errors import AdamusError
+from adamus.server import comments
+from adamus.server.api_models import NewComment
 from adamus.server.session_catalogue import SessionCatalogue
 
 FOLDERS = [
@@ -45,6 +47,26 @@ def test_a_page_is_limit_sessions_from_offset_on(catalogue, offset, limit, names
     page = catalogue.page(offset, limit)
     assert page.total == 3
     assert [s.name for s in page.sessions] == names
+
+
+def test_each_session_says_how_many_comments_on_it_are_still_open(catalogue, tmp_path):
+    """None written: none open; resolved ones are not counted; a file that cannot be read: not
+    known, which its comments say why."""
+    folders = [tmp_path / "sessions" / name for name in FOLDERS]
+    part = NewComment(start_s=0.0, end_s=1.0, tracks=None, text="Too loud.")
+    first, *_ = comments.add(folders[0], part)
+    comments.add(folders[0], part)
+    comments.add(folders[0], part)
+    comments.resolve(folders[0], first.id, True)
+    (folders[1] / c.FILE_COMMENTS).write_text("not comments")
+    counts = {s.name: s.open_comments for s in catalogue.page(0, 10).sessions}
+    assert counts == {"first": 2, "second_take": None, "third": 0}
+    assert catalogue.rename(FOLDERS[0], "renamed").open_comments == 2  # its comments go with it
+    (folders[1] / c.FILE_COMMENTS).chmod(0)  # nor a file the program may not read
+    try:
+        assert [s.open_comments for s in catalogue.page(0, 10).sessions][1] is None
+    finally:
+        (folders[1] / c.FILE_COMMENTS).chmod(0o644)
 
 
 def test_no_sessions_folder_means_no_sessions(tmp_path):

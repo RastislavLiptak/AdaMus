@@ -1,9 +1,11 @@
-// A stored session looked at in the window, in one scenario, from its overview to its timeline:
-// its results and what its electrodes record; its details, and its name changed in the toolbar and
-// changed back; its timeline zoomed and its tracks folded; its playhead put and played; its logs
-// read and a line of them copied; a part of it marked, cancelled, then copied, its tracks
-// unfolded and played; a part of some of its tracks commented on in lines, the comment replied
-// to, copied as where it lies, resolved and deleted. Nothing it does stays.
+// A stored session looked at in the window, in one scenario, from its overview to its timeline: its
+// results and what its electrodes record; its details, and its name changed in the toolbar and
+// changed back; its timeline zoomed, its clips read by their titles and its tracks folded; its
+// playhead put and played; its logs read and a line of them copied; a part of it marked, cancelled,
+// then copied, its tracks unfolded and played; a part of one track played; a part of some of its
+// tracks commented on in lines, the comment replied to, copied as where it lies, resolved and
+// deleted, how many are open counted on the button of the comments and in the sidebar. Nothing it
+// does stays.
 import XCTest
 
 final class BrowsingTests: WindowTests {
@@ -95,6 +97,10 @@ final class BrowsingTests: WindowTests {
         XCTAssertTrue(zoomOut.comes { $0.isEnabled }, "zoomed in, it can be zoomed out of")
         zoomOut.click()
         XCTAssertTrue(zoomOut.comes { !$0.isEnabled }, "and out again, to the whole")
+        let clip = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label MATCHES 'Bass [0-9]+:[0-9]{2}[.][0-9]{2}–[0-9]+:[0-9]{2}[.][0-9]{2}'"))
+            .firstMatch
+        XCTAssertTrue(clip.appears(), "a clip in view, read by its track and where in its song it came from")
 
         let focus = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Focus' AND value != nil")).firstMatch
         XCTAssertEqual(focus.value as? String, "Expanded")
@@ -146,7 +152,7 @@ final class BrowsingTests: WindowTests {
     private func theLogShowsItsNewestLineAndStaysWhereItIsScrolledTo(_ lane: XCUICoordinate) throws {
         lane.withOffset(CGVector(dx: 300, dy: 0)).click()
         playASecond()  // the newest lines at the playhead
-        app.toolbars.buttons["Show Inspector"].click()
+        app.toolbars.buttons["Show Logs"].click()
         XCTAssertTrue(app.radioButtons["Events"].appears(), "the logs beside the timeline")
         try showsTheNewestLines("opened")
         app.radioButtons["Events"].click()
@@ -179,7 +185,7 @@ final class BrowsingTests: WindowTests {
         onTheScreen(copy).click()
         let copied = NSPasteboard.general.string(forType: .string) ?? ""
         XCTAssertTrue(copied.hasPrefix(time.said + "\t"), "the whole line: \(copied)")
-        app.toolbars.buttons["Hide Inspector"].click()
+        app.toolbars.buttons["Hide Logs"].click()
         XCTAssertTrue(app.radioButtons["Events"].vanishes(), "the inspector hidden again")
     }
 
@@ -187,8 +193,15 @@ final class BrowsingTests: WindowTests {
     /// data lies: cancelled, nothing is copied; copied, it goes into the clipboard of the computer,
     /// as the operator's copy would, and the sheet stays, for a comment. Its sound is played at
     /// once, the part alone and apart from the timeline; its tracks, hidden at first, are shown in
-    /// detail by the disclosure button beside them, and hidden again.
+    /// detail by the disclosure button beside them, and hidden again. A part of one track that
+    /// makes no sound has its player too, which plays what the track sounds like: silence.
     private func aPartMarkedIsCancelledOrCopiedAsWhereItsDataLies(_ lane: XCUICoordinate) throws {
+        let one = markPart(from: lane, holding: .option)
+        XCTAssertTrue(mentioning("Detection", in: one).exists && !mentioning("All Tracks", in: one).exists)
+        XCTAssertTrue(one.buttons["Play"].appears(), "its sound, whatever track it is over: silence")
+        one.buttons["Cancel"].click()
+        XCTAssertTrue(one.vanishes())
+
         let cancelled = markPart(from: lane, holding: .shift)
         XCTAssertTrue(mentioning("All Tracks", in: cancelled).exists, "over every track")
         NSPasteboard.general.clearContents()
@@ -236,29 +249,39 @@ final class BrowsingTests: WindowTests {
         ShownTime(said: sheet.staticTexts[label].value as? String ?? "", frame: .zero).seconds
     }
 
-    /// With no comment, the inspector says how to make one, its picker where it stands over a log.
-    /// A part marked with Option and a drag down from the lane of the detection is over the tracks
-    /// the drag crossed; a comment on it is written at once, Return beginning a new line, and added
-    /// by its button, the inspector staying hidden, and shown there by who wrote it, where it cannot be changed; its
-    /// part, clicked, puts the playhead at its start; it is replied to,
-    /// Return beginning a new line there too; its info copies which comment it is and where its
-    /// part lies; a reply written meanwhile outside the app (as Claude's, into the folder) is shown
-    /// once the app comes to the front; the comment is resolved, which takes no reply, and opened
-    /// again; a reply is deleted alone once asked again, not when the
-    /// question is cancelled, then the comment with the rest: each as the program keeps it.
+    /// The comments by their own button, from the overview too, which goes to the timeline: with
+    /// none, they say how to make one, alone, no log beside them; the inspector's button shows the
+    /// logs in their place, and its own button hides them. A part marked with Option and a drag down
+    /// from the lane of the detection is over the tracks the drag crossed, and its sound is played;
+    /// a comment on it is written at once, Return beginning a new line, and added by its button,
+    /// the comments staying hidden, counted as open on their button and in the sidebar; shown, it
+    /// is there by who wrote it, where it cannot be changed; its part, clicked, puts the playhead at
+    /// its start; it is replied to, Return beginning a new line there too; its info copies which
+    /// comment it is and where its part lies; a reply written meanwhile outside the app (as
+    /// Claude's, into the folder) is shown once the app comes to the front; the comment is
+    /// resolved, which takes no reply and no longer counts, and opened again; a reply is deleted
+    /// alone once asked again, not when the question is cancelled, then the comment with the rest:
+    /// each as the program keeps it.
     private func aPartOfSomeTracksIsCommentedOnRepliedToResolvedAndDeleted(_ lane: XCUICoordinate) throws {
-        app.toolbars.buttons["Show Inspector"].click()
-        let picker = app.radioButtons["Comments"]
-        XCTAssertTrue(picker.appears())
-        let overALog = picker.frame.minY
-        picker.click()
-        XCTAssertTrue(app.staticTexts["No Comments"].appears(), "how to make one")
-        XCTAssertEqual(picker.frame.minY, overALog, "the picker where it stood, not fallen to the middle")
-        app.toolbars.buttons["Hide Inspector"].click()
+        app.radioButtons["Overview"].click()
+        XCTAssertTrue(started.appears())
+        app.toolbars.buttons["Show Comments"].click()
+        XCTAssertTrue(app.staticTexts["No Comments"].appears(), "how to make one, beside the timeline")
+        XCTAssertEqual(app.radioButtons["Timeline"].value as? Int, 1)
+        XCTAssertFalse(app.radioButtons["Events"].exists, "the comments alone")
+        app.toolbars.buttons["Show Logs"].click()
+        XCTAssertTrue(app.radioButtons["Events"].appears(), "the logs in their place")
+        XCTAssertFalse(app.staticTexts["No Comments"].exists)
+        app.toolbars.buttons["Show Comments"].click()
+        XCTAssertTrue(app.staticTexts["No Comments"].appears(), "and back")
+        app.toolbars.buttons["Hide Comments"].click()
+        XCTAssertTrue(app.staticTexts["No Comments"].vanishes(), "hidden by their own button")
+        expectOpenComments(0)
 
         let sheet = markPart(from: lane, holding: .option, down: 120)
         XCTAssertFalse(mentioning("All Tracks", in: sheet).exists, "not over every track")
         XCTAssertTrue(mentioning("Detection", in: sheet).exists, "over the track the drag began on")
+        XCTAssertTrue(sheet.buttons["Play"].appears(), "what the tracks marked sound like")
         XCTAssertFalse(sheet.buttons["Add Comment"].isEnabled, "nothing written yet")
         app.typeText("Noisy here.")  // where the focus is: the field of the comment
         app.typeKey(.return, modifierFlags: [])
@@ -266,10 +289,10 @@ final class BrowsingTests: WindowTests {
         XCTAssertEqual(sheet.textViews["Comment"].value as? String, Self.noisy, "Return began a new line")
         sheet.buttons["Add Comment"].click()
         XCTAssertTrue(sheet.vanishes(), "added")
-        XCTAssertFalse(picker.exists, "the inspector stays hidden")
-        app.toolbars.buttons["Show Inspector"].click()
+        XCTAssertFalse(app.staticTexts[Self.noisy].exists, "the comments stay hidden")
+        expectOpenComments(1)
+        app.toolbars.buttons["Show Comments"].click()
         XCTAssertTrue(app.staticTexts[Self.noisy].appears(), "in the inspector, among the comments")
-        XCTAssertEqual(picker.value as? Int, 1)
         let changeable = app.textViews.matching(NSPredicate(format: "value == %@", Self.noisy))
         XCTAssertFalse(changeable.firstMatch.exists, "not to be changed")
         XCTAssertTrue(app.staticTexts[NSFullUserName()].exists, "written by the one at this computer")
@@ -328,9 +351,11 @@ final class BrowsingTests: WindowTests {
         XCTAssertFalse(reply.exists, "no reply to a resolved comment")
         stored = try storedComment()
         XCTAssertTrue(stored.resolved)
+        expectOpenComments(0)
         app.buttons["Reopen"].click()
         XCTAssertTrue(reply.appears(), "open again")
         XCTAssertFalse(try storedComment().resolved)
+        expectOpenComments(1)
 
         app.buttons["Delete Reply"].firstMatch.click()
         XCTAssertTrue(app.staticTexts["Delete Reply?"].appears(), "asked again")
@@ -349,7 +374,30 @@ final class BrowsingTests: WindowTests {
         app.buttons["Delete"].click()
         XCTAssertTrue(app.staticTexts["No Comments"].appears(), "deleted with its replies")
         XCTAssertTrue(try storedComments().isEmpty)
-        XCTAssertEqual(picker.frame.minY, overALog, "the picker where it stood, not fallen to the middle")
+        expectOpenComments(0)
+        app.toolbars.buttons["Hide Comments"].click()
+    }
+
+    /// That the button of the comments and the row of the session in the sidebar count ``open``
+    /// comments open, by their badges: none shown while none is open.
+    private func expectOpenComments(_ open: Int) {
+        let button = app.toolbars.buttons.matching(NSPredicate(format: "label ENDSWITH 'Comments'")).firstMatch
+        for (badged, place) in [
+            (button, "on the button of the comments"), (sidebarRow(Self.storedSession), "in the sidebar"),
+        ] {
+            XCTAssertTrue(badged.appears(), place)
+            XCTAssertNotNil(
+                eventually { badge(of: badged) == open ? true : nil }, "\(open) \(place): \(badged.debugDescription)")
+        }
+    }
+
+    /// The count a badge of ``element`` shows, as its value, or as a text within it or the value of
+    /// one (as the name of a session in the sidebar has it); 0 without one.
+    private func badge(of element: XCUIElement) -> Int {
+        if let value = element.value as? String, let count = Int(value) { return count }
+        let texts = element.descendants(matching: .staticText).allElementsBoundByIndex
+        let counts = texts.flatMap { [Int($0.label), ($0.value as? String).flatMap { Int($0) }] }
+        return counts.compactMap { $0 }.first ?? 0
     }
 
     // MARK: Helpers

@@ -8,9 +8,11 @@ import Foundation
 import SwiftUI
 import Testing
 
-private func page(_ total: Int, _ ids: [String]) -> String {
-    let sessions = ids.map { #"{"id": "\#($0)", "name": "Session \#($0)"}"# }.joined(separator: ", ")
-    return #"{"total": \#(total), "sessions": [\#(sessions)]}"#
+private func page(_ total: Int, _ ids: [String], open: [String: Int] = [:]) -> String {
+    let sessions = ids.map {
+        #"{"id": "\#($0)", "name": "Session \#($0)", "open_comments": \#(open[$0].map(String.init) ?? "null")}"#
+    }
+    return #"{"total": \#(total), "sessions": [\#(sessions.joined(separator: ", "))]}"#
 }
 
 private func dashboard(pending: String?) -> String {
@@ -200,6 +202,29 @@ struct WorkspaceTests {
         await workspace.delete(workspace.sessions[0])
         #expect(workspace.problem == "A session runs." && !workspace.isInFront)  // said in an alert
         #expect(workspace.sessions.map(\.id) == ["b"])
+    }
+
+    @Test func theCommentsOpenOnEachSessionAreAsListedAndOfTheChosenOneAsTheyAreNow() async throws {
+        let program = StubProgram()
+        program.answer("GET api/sessions", page(2, ["a", "b"], open: ["a": 2]))
+        program.answer("GET api/sessions/a/comments", "[\(comment("c")), \(comment("d", resolved: true))]")
+        program.answer(
+            "PATCH api/sessions/a/comments/c", "[\(comment("c", resolved: true)), \(comment("d", resolved: true))]")
+        let workspace = Workspace(api: program.api)
+        await workspace.load()
+        let (a, b) = (workspace.sessions[0], workspace.sessions[1])
+        #expect(workspace.openComments(of: a) == 2 && workspace.openComments(of: b) == nil, "as listed; b's unknown")
+        workspace.selection = "a"
+        let session = try #require(workspace.session)
+        #expect(workspace.openComments(of: a) == 2, "as listed until its comments are read")
+        await session.comments.load()
+        #expect(workspace.openComments(of: a) == 1, "as read")
+        await session.comments.resolve(try #require(session.comments.all.first), true)
+        #expect(workspace.openComments(of: a) == 0, "resolved there and then")
+        workspace.selection = "b"
+        #expect(workspace.openComments(of: workspace.sessions[0]) == 0, "as it was left")
+        #expect(workspace.openComments(of: workspace.sessions[1]) == nil)
+        workspace.session?.stop()
     }
 
     @Test func aCommentWhoseDeletionWaitsToBeConfirmedLiesOverTheWindow() async throws {
@@ -399,7 +424,8 @@ struct SessionModelTests {
         program.answer("GET api/sessions/a/dashboard", dashboard(pending: "Computing the metrics…"))
         program.answer("GET api/sessions/a/dashboard", dashboard(pending: "Computing the metrics…"))
         program.answer("GET api/sessions/a/dashboard", dashboard(pending: nil))
-        let session = SessionModel(api: program.api, summary: SessionSummary(id: "a", name: "Session a"))
+        let session = SessionModel(
+            api: program.api, summary: SessionSummary(id: "a", name: "Session a", openComments: nil))
         defer { session.stop() }
         try await StubProgram.until("the dashboard is done") {
             session.dashboard != nil && session.dashboard?.pending == nil
@@ -410,7 +436,8 @@ struct SessionModelTests {
     }
 
     @Test func aPartIsBuiltOnceItIsFirstShownAndKeptAfter() {
-        let session = SessionModel(api: StubProgram().api, summary: SessionSummary(id: "a", name: "Session a"))
+        let session = SessionModel(
+            api: StubProgram().api, summary: SessionSummary(id: "a", name: "Session a", openComments: nil))
         defer { session.stop() }
         #expect(session.opened == [.overview])
         session.part = .timeline
@@ -421,7 +448,8 @@ struct SessionModelTests {
     }
 
     @Test func whatAPartPlaysIsPausedAsItIsLeft() {
-        let session = SessionModel(api: StubProgram().api, summary: SessionSummary(id: "a", name: "Session a"))
+        let session = SessionModel(
+            api: StubProgram().api, summary: SessionSummary(id: "a", name: "Session a", openComments: nil))
         defer { session.stop() }
         // playing as soon as it is asked to: what it plays is not read before this test ends
         let sound = Sound(url: FileManager.default.temporaryDirectory.appending(path: "sound.wav"), stems: [])
@@ -438,7 +466,8 @@ struct SessionModelTests {
     @Test func aTimelineThatCannotBeReadSaysWhy() async throws {
         let program = StubProgram()
         program.answer("GET api/sessions/a/timeline", status: 404, #"{"detail": "No timeline of a."}"#)
-        let session = SessionModel(api: program.api, summary: SessionSummary(id: "a", name: "Session a"))
+        let session = SessionModel(
+            api: program.api, summary: SessionSummary(id: "a", name: "Session a", openComments: nil))
         defer { session.stop() }
         session.part = .timeline
         try await StubProgram.until("the problem is said") { session.timelineProblem != nil }
@@ -448,7 +477,8 @@ struct SessionModelTests {
     @Test func aDashboardThatCannotBeReadSaysWhy() async throws {
         let program = StubProgram()
         program.answer("GET api/sessions/a/dashboard", status: 404, #"{"detail": "No session a."}"#)
-        let session = SessionModel(api: program.api, summary: SessionSummary(id: "a", name: "Session a"))
+        let session = SessionModel(
+            api: program.api, summary: SessionSummary(id: "a", name: "Session a", openComments: nil))
         defer { session.stop() }
         try await StubProgram.until("the problem is said") { session.dashboardProblem != nil }
         #expect(session.dashboardProblem == "No session a." && session.dashboard == nil)
@@ -743,13 +773,25 @@ struct CommentsModelTests {
         #expect(program.made("DELETE api/sessions/s/comments/c/asked").count == 1)
     }
 
-    @Test func onlyTheCommentsNotResolvedAreOpen() async {
+    @Test func onlyTheCommentsNotResolvedAreOpenAndCountedOnceRead() async {
         let program = StubProgram()
         program.answer(
             "GET api/sessions/s/comments", "[\(comment("a")), \(comment("b", resolved: true)), \(comment("c"))]")
         let comments = CommentsModel(api: program.api, session: "s")
+        #expect(comments.openCount == nil, "not known before they are read")
         await comments.load()
-        #expect(comments.open.map(\.id) == ["a", "c"] && comments.all.count == 3)
+        #expect(comments.open.map(\.id) == ["a", "c"] && comments.all.count == 3 && comments.openCount == 2)
+    }
+
+    @Test func commentsThatCouldNotBeReadAreNotCountedEvenOnceTheyWere() async {
+        let program = StubProgram()
+        program.answer("GET api/sessions/s/comments", "[\(comment("a"))]")
+        program.answer("GET api/sessions/s/comments", status: 422, #"{"detail": "comments.json cannot be read"}"#)
+        let comments = CommentsModel(api: program.api, session: "s")
+        await comments.load()
+        #expect(comments.openCount == 1)
+        await comments.load()  // broken meanwhile, by hand
+        #expect(comments.openCount == nil)
     }
 
     @Test func aCommentTheProgramRefusesIsThrownForTheSheetAndTheCommentsStay() async {

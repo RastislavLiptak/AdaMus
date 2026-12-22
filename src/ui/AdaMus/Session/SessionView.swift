@@ -1,20 +1,22 @@
 // The detail of a session: its name in place of the title of the window, renamed where it
 // stands (when, how long and on what it ran are first on its overview), its overview, timeline
 // or details switched by a segmented control in the toolbar (HIG "Segmented controls": to
-// switch views in a toolbar); beside the timeline, its logs and the comments on its parts in the
-// inspector. The toolbar also deletes the session, after the same question as the sidebar asks.
+// switch views in a toolbar); beside the timeline, its logs or the comments on its parts in the
+// inspector, each shown by a button of their own. The button of the comments says how many are
+// still open, by the system's badge, and shows them beside the timeline from any part. The
+// toolbar also deletes the session, after the same question as the sidebar asks.
 // A part once shown stays built and is only hidden: on a recorded session, that took a third off
 // the work of a switch.
 import SwiftUI
 
 struct SessionView: View {
     @Bindable var session: SessionModel
-    @Binding var showsInspector: Bool
+    @Binding var inspector: TimelineInspector.Shown
     /// Calls the session by another name; false when it could not be.
     let rename: (String) async -> Bool
     /// Asks whether to delete the session.
     let askToDelete: () -> Void
-    @State private var inspected: TimelineInspector.Page = .log(0)
+    @State private var log = 0  // shown in the inspector
     @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
@@ -26,7 +28,7 @@ struct SessionView: View {
         }
         .inspector(isPresented: inspectorShown) {
             if let timeline = session.timeline {
-                TimelineInspector(timeline: timeline, comments: session.comments, shown: $inspected)
+                TimelineInspector(timeline: timeline, comments: session.comments, page: inspector.page, log: $log)
                     .inspectorColumnWidth(
                         min: Metrics.inspector.min, ideal: Metrics.inspector.ideal, max: Metrics.inspector.max)
             }
@@ -56,13 +58,18 @@ struct SessionView: View {
             }
             ToolbarSpacer(.fixed)  // apart from the tools that only look at the session
             timelineTools
+            ToolbarSpacer(.fixed)  // a button of its own, as Delete is
+            commentsButton
         }
     }
 
-    /// The inspector beside the timeline only.
+    /// The inspector beside the timeline only, once it is read.
     private var inspectorShown: Binding<Bool> {
-        Binding(get: { showsInspector && session.part == .timeline }, set: { showsInspector = $0 })
+        Binding(get: { inspector.isShown && isSeen && session.timeline != nil }, set: { inspector.isShown = $0 })
     }
+
+    /// Whether the inspector would be seen, if shown: beside the timeline.
+    private var isSeen: Bool { session.part == .timeline }
 
     @ViewBuilder private func content(of part: SessionPart) -> some View {
         switch part {
@@ -83,9 +90,10 @@ struct SessionView: View {
                         MarkedPartSheet(part: part, session: session.summary.name, timeline: timeline) {
                             [api = session.api, id = session.summary.id] in
                             try await api.excerpt(of: id, from: part.startS, to: part.endS, tracks: part.tracks).text
+                        } sound: { [api = session.api, id = session.summary.id] in
+                            try await api.sound(of: id, from: part.startS, to: part.endS, tracks: part.tracks)
                         } comment: { [comments = session.comments] text in
                             try await comments.add(text, on: part)
-                            inspected = .comments  // where it is, among the others, once the inspector is shown
                         }
                     }
             } else if let problem = session.timelineProblem {
@@ -109,11 +117,27 @@ struct SessionView: View {
                 timeline?.zoom(by: TimelineModel.zoomStep)
             }
             .disabled(timeline?.canZoomIn != true)
-            Button(showsInspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.trailing") {
-                showsInspector.toggle()
+            let showsLogs = inspector.shows(.logs, isSeen: isSeen)
+            Button(showsLogs ? "Hide Logs" : "Show Logs", systemImage: "sidebar.trailing") {
+                inspector.click(.logs, isSeen: isSeen)
             }
-            .help(showsInspector ? "Hide Inspector" : "Show Inspector")
+            .help(showsLogs ? "Hide Logs" : "Show Logs")
             .disabled(timeline == nil)
+        }
+    }
+
+    /// The comments, shown beside the timeline from any part, how many are still open on its badge.
+    private var commentsButton: some ToolbarContent {
+        ToolbarItem {
+            let showsComments = inspector.shows(.comments, isSeen: isSeen)
+            Button(showsComments ? "Hide Comments" : "Show Comments", systemImage: "text.bubble") {
+                let wasSeen = isSeen
+                session.part = .timeline
+                inspector.click(.comments, isSeen: wasSeen)
+            }
+            .badge(session.comments.openCount ?? 0)
+            .help(showsComments ? "Hide Comments" : "Show Comments")
+            .disabled(session.timelineProblem != nil)
         }
     }
 

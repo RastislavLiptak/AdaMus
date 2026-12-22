@@ -17,6 +17,7 @@ from adamus.config import write_yaml
 from adamus.session_format import (
     EventFields,
     Meta,
+    MusicFiles,
     SessionFacts,
     Tick,
     folder_name,
@@ -73,9 +74,7 @@ class SessionRecorder:
         self.directory = Path(sessions_root) / folder_name(started, name)
         self.directory.mkdir(parents=True)
         self.raw_csv = self.directory / c.FILE_RAW  # written by the source (BrainFlow, player)
-        self.audio_wav = self.directory / c.FILE_AUDIO  # written by the music
-        self.stems = self.directory / c.FILE_STEMS  # written by the music too
-        self.rest_effects = self.directory / c.FILE_REST_EFFECTS  # and so is this
+        self.music = MusicFiles.in_folder(self.directory)  # written by the music
         self.song = self.directory / c.SONG_DIR  # the music's copy of its song
         self._open = contextlib.ExitStack()  # what close() closes, whatever was opened
 

@@ -11,9 +11,18 @@ import soundfile
 from adamus import constants as c
 from adamus.evaluation.metrics import analyze
 from adamus.realtime.session import STEP_LOG
-from adamus.session_format import EVENT_MUSIC_START, log_time, read_log_line
+from adamus.session_format import (
+    EVENT_MUSIC_START,
+    METER,
+    METER_HZ,
+    SOUND_FORMAT,
+    MusicFiles,
+    log_time,
+    read_log_line,
+)
 from tests.support.finished_sessions import FinishedSession, config_with, synthetic_signals
 from tests.support.synthetic_dataset import Protocol, write_recording
+from tests.support.synthetic_songs import STEMS
 
 LEVEL = 0.25  # of each tone of the stand-in music
 DULL_HZ, BRIGHT_HZ = 220, 2200  # its tone all along, and the one that joins it in focus
@@ -24,18 +33,26 @@ STEP_NUMBER = re.escape(STEP_LOG.split("%d")[0]) + r"(\d+)"  # in a line a step 
 
 def write_music(session: FinishedSession) -> None:
     """A WAV for the time from the start of the music to the end of the session, brighter where
-    the music was told to follow focus: a high tone joins the low one there."""
+    the music followed focus: a high tone joins the low one where its meter says its drums
+    played, which is in focus only. The low tone is its bass, the high one its drums, the other
+    stems silent: the music is their sum, as each stem's sound is recorded."""
     start = next(e["t"] for e in session.events if e["type"] == EVENT_MUSIC_START)
     end = session.events[-1]["t"]
     times = np.arange(int((end - start) * MUSIC_RATE)) / MUSIC_RATE
-    sent = [(t["t_sent"] - start, t["told"] == c.FOCUS)
-            for t in session.ticks if t["t_sent"] is not None]  # fmt: skip
-    told = [float(focus) for _, focus in sent]
-    focus = np.interp(times, [at for at, _ in sent], told) if sent else 0 * times
+    files = MusicFiles.in_folder(session.directory)
+    meter = np.fromfile(files.stems, np.float32).reshape(-1, len(STEMS), len(METER))
+    rows = np.minimum((times * METER_HZ).astype(int), len(meter) - 1)  # each frame lies in
+    focus = meter[rows, STEMS.index("drums"), METER.index("gain")]
     dull, bright = (np.sin(2 * np.pi * hz * times) for hz in (DULL_HZ, BRIGHT_HZ))
-    wave = LEVEL * (dull + focus * bright)
-    soundfile.write(session.directory / c.FILE_AUDIO, np.column_stack([wave, wave]),
-                    MUSIC_RATE, subtype="PCM_16")  # fmt: skip
+    stems = {name: np.zeros_like(times) for name in STEMS}
+    stems |= {"bass": LEVEL * dull, "drums": LEVEL * focus * bright}
+    for name, wave in stems.items():
+        stereo = np.column_stack([wave, wave])
+        soundfile.write(files.stem_sound(name), stereo, MUSIC_RATE, subtype=SOUND_FORMAT)
+    wave = sum(stems.values())
+    soundfile.write(
+        files.recording, np.column_stack([wave, wave]), MUSIC_RATE, subtype=SOUND_FORMAT
+    )
 
 
 def move_log_to_the_session_clock(session: FinishedSession) -> None:

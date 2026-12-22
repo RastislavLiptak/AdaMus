@@ -17,12 +17,20 @@ from adamus.server.timeline import (
     nice_scale,
     on_the_samples,
     protocol_bands,
+    seams_of,
     session_log,
     session_tracks,
     severity_of,
     shown_value,
 )
-from adamus.session_format import EVENT_MUSIC_START, METER, METER_HZ, log_time, read_jsonl
+from adamus.session_format import (
+    EVENT_MUSIC_START,
+    METER,
+    METER_HZ,
+    log_time,
+    read_jsonl,
+    song_place,
+)
 from tests.support.finished_sessions import CONTEXT, FS, H, N
 from tests.support.synthetic_songs import STEMS
 
@@ -89,15 +97,64 @@ def test_each_stem_is_its_envelope_in_clips_where_it_played(tracks, played):
         shown[round((clip.start_s - music.start_s) * METER_HZ) : round(
             (clip.end_s - music.start_s) * METER_HZ)] = True  # fmt: skip
     assert np.array_equal(shown, gains > 0) and not shown[0]  # silent at rest, then in
-    (other,) = by_id(tracks)["stem-other"].clips  # heard throughout
-    assert (other.start_s, other.end_s) == (music.start_s, music.start_s + drums.duration_s)
+    (other,) = by_id(tracks)["stem-other"].clips  # heard throughout, its song on from its start
+    end = music.start_s + drums.duration_s
+    assert (other.start_s, other.end_s) == (music.start_s, end)
+    assert other.title == f"0:00.00–{song_place(drums.duration_s)}"
+
+
+def test_a_stem_is_cut_where_its_song_jumped_back(copied):
+    """Halfway, the song went back to its start."""
+    meter = load_session_folder(copied).stem_meter()
+    assert meter is not None
+    rows = len(meter[1])
+    half = rows // 2
+    (np.arange(rows) % half / METER_HZ).astype(np.float32).tofile(copied / c.FILE_SONG_POSITIONS)
+    tracks = session_tracks(copied)
+    start = by_id(tracks)["music"].start_s
+    first, second = by_id(tracks)["stem-other"].clips
+    assert (first.start_s, first.end_s, second.start_s) == pytest.approx(
+        (start, start + half / METER_HZ, start + half / METER_HZ)
+    )
+    assert first.title == f"0:00.00–{song_place(half / METER_HZ)}"
+    assert second.title == f"0:00.00–{song_place((rows - half) / METER_HZ)}"
+
+
+def test_where_its_song_was_cut_short_a_clip_it_does_not_reach_whole_is_not_named():
+    positions = np.array([10.0, 10.01, 64.0, 64.01], dtype=np.float32)  # rows 0 to 3 of 6
+    played = np.array([True, True, True, True, True, True])
+    assert [clip.title for clip in clips_of(played, 0.0, positions)] == ["0:10.00–0:10.02", None]
 
 
 def test_a_clip_is_each_run_of_rows_a_stem_played_in():
-    assert clips_of(np.array([False, True, True, False, True]), 2.0) == [
-        Clip(start_s=2.01, end_s=2.03), Clip(start_s=2.04, end_s=2.05),
+    assert clips_of(np.array([False, True, True, False, True]), 2.0, None) == [
+        Clip(start_s=2.01, end_s=2.03, title=None), Clip(start_s=2.04, end_s=2.05, title=None),
     ]  # fmt: skip
-    assert clips_of(np.zeros(3, dtype=bool), 0.0) == []
+    assert clips_of(np.zeros(3, dtype=bool), 0.0, None) == []
+
+
+def test_where_the_song_jumped_is_found_by_a_row_that_does_not_follow_on_from_the_one_before():
+    """A row a frame of the output longer or shorter than the others still follows on."""
+    positions = np.array([10.0, 10.01, 10.0201, 10.03, 4.0, 4.01, 9.0], dtype=np.float32)
+    assert seams_of(positions) == [4, 6]
+    assert seams_of(np.zeros(0, np.float32)) == []
+
+
+def test_a_clip_is_cut_where_its_song_jumped_and_named_by_where_in_the_song_it_came_from():
+    """Played rows 1 to 6 of 7: the song jumped from 0:10.03 to 1:04.00 at row 4."""
+    positions = np.array([10.0, 10.01, 10.02, 10.03, 64.0, 64.01, 64.02], dtype=np.float32)
+    played = np.array([False, True, True, True, True, True, True])
+    assert clips_of(played, 2.0, positions) == [
+        Clip(start_s=2.01, end_s=2.04, title="0:10.01–0:10.04"),
+        Clip(start_s=2.04, end_s=2.07, title="1:04.00–1:04.03"),
+    ]
+
+
+def test_a_session_from_before_where_its_song_was_recorded_has_whole_clips_unnamed(copied):
+    (copied / c.FILE_SONG_POSITIONS).unlink()
+    assert load_session_folder(copied).song_positions() is None
+    (other,) = by_id(session_tracks(copied))["stem-other"].clips
+    assert other.title is None and other.start_s == by_id(session_tracks(copied))["music"].start_s
 
 
 def test_a_stem_not_heard_for_a_while_has_no_clip_there_but_a_moment_does_not_cut_it(copied):

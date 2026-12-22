@@ -63,9 +63,22 @@ struct APIClient: Sendable, Equatable {
     func excerpt(of session: String, from start: Double, to end: Double, tracks: [String]? = nil) async throws
         -> Excerpt
     {
+        try await decoded("api/sessions/\(session)/excerpt", query: Self.part(from: start, to: end, tracks: tracks))
+    }
+
+    /// What a part of the timeline of a session sounds like over some tracks (nil: every track),
+    /// as a WAV file: what they sound like, and nothing else.
+    func sound(of session: String, from start: Double, to end: Double, tracks: [String]? = nil) async throws
+        -> Data
+    {
+        try await body("api/sessions/\(session)/sound", query: Self.part(from: start, to: end, tracks: tracks))
+    }
+
+    /// A part, as an address gives it.
+    private static func part(from start: Double, to end: Double, tracks: [String]?) -> [String: String] {
         var query = ["start_s": "\(start)", "end_s": "\(end)"]
         if let tracks { query["tracks"] = tracks.joined(separator: ",") }
-        return try await decoded("api/sessions/\(session)/excerpt", query: query)
+        return query
     }
 
     // MARK: Comments

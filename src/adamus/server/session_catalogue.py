@@ -1,8 +1,9 @@
 """The stored sessions as the app lists them: newest first, a page at a time.
 
-A session is known by its folder, which is also its id; the app shows only the
-name the operator gave it. Deleting a session deletes its folder and the recording of
-what the headset delivered in it; renaming it renames both, as the name is a part of theirs.
+A session is known by its folder, which is also its id; the app shows only the name the operator
+gave it, and how many of the comments on it are still open (server.comments), so that what is left
+to do is seen at a glance. Deleting a session deletes its folder and the recording of what the
+headset delivered in it; renaming it renames both, as the name is a part of theirs.
 """
 
 import shutil
@@ -11,7 +12,18 @@ from pathlib import Path
 from adamus import constants as c
 from adamus.errors import AdamusError
 from adamus.server.api_models import SessionPage, SessionSummary
+from adamus.server.comments import comments_in
 from adamus.session_format import is_session_folder, name_of, renamed
+
+
+def summary_of(folder: Path) -> SessionSummary:
+    """The session in ``folder`` as the list shows it; how many comments are open unknown while
+    they cannot be read (the comments say why)."""
+    try:
+        still_open = sum(not comment.resolved for comment in comments_in(folder))
+    except (AdamusError, OSError):
+        still_open = None
+    return SessionSummary(id=folder.name, name=name_of(folder), open_comments=still_open)
 
 
 class SessionCatalogue:
@@ -25,7 +37,7 @@ class SessionCatalogue:
         shown = folders[offset : offset + limit]
         return SessionPage(
             total=len(folders),
-            sessions=[SessionSummary(id=folder.name, name=name_of(folder)) for folder in shown],
+            sessions=[summary_of(folder) for folder in shown],
         )
 
     def folder(self, session_id: str) -> Path | None:
@@ -64,7 +76,7 @@ class SessionCatalogue:
             for old, new in reversed(moved):
                 new.rename(old)
             raise
-        return SessionSummary(id=new_id, name=name)
+        return summary_of(self._sessions_root / new_id)
 
     def _folders(self) -> list[Path]:
         if not self._sessions_root.is_dir():

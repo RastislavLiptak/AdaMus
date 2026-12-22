@@ -1,5 +1,6 @@
 // What the window works with once the program is ready: the sessions, the one chosen, a new
-// session being made, a session renamed, and a deletion being confirmed.
+// session being made, a session renamed, a deletion being confirmed, and how many comments on
+// each are still open: as the program last listed them, and of the one chosen as they are now.
 import Foundation
 import Observation
 
@@ -15,8 +16,8 @@ final class Workspace {
     }
     private(set) var session: SessionModel?
     var isMakingSession = false
-    /// Whether the inspector is shown, whichever session is chosen.
-    var showsInspector = false
+    /// Whether the inspector is shown, and what, whichever session is chosen.
+    var inspector = TimelineInspector.Shown()
     /// The session whose deletion waits to be confirmed.
     var toDelete: SessionSummary?
     /// What went wrong with something asked for, to be said in an alert.
@@ -41,7 +42,7 @@ final class Workspace {
                 self.selection = nil
             }
         } catch {
-            listProblem = error.localizedDescription
+            if !Task.isCancelled { listProblem = error.localizedDescription }  // gone to the back
         }
     }
 
@@ -74,6 +75,15 @@ final class Workspace {
         }
     }
 
+    /// How many comments on ``summary`` are still open: of the session chosen, as its comments are
+    /// now; of another, as the program listed them, or as they were left there.
+    func openComments(of summary: SessionSummary) -> Int? {
+        guard let session, session.summary.id == summary.id, let open = session.comments.openCount else {
+            return summary.openComments
+        }
+        return open
+    }
+
     func askToDelete(_ id: SessionSummary.ID?) {
         toDelete = sessions.first { $0.id == id }
     }
@@ -89,7 +99,12 @@ final class Workspace {
     }
 
     private func open() {
-        session?.stop()
+        if let left = session {
+            left.stop()
+            if let index = sessions.firstIndex(where: { $0.id == left.summary.id }) {
+                sessions[index].openComments = openComments(of: left.summary)
+            }
+        }
         session = sessions.first { $0.id == selection }.map { SessionModel(api: api, summary: $0) }
     }
 }

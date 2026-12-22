@@ -40,13 +40,15 @@ still singing on to their pause sink into the music with them. They turn from wh
 the gains do. How far they are in is recorded.
 
 It is driven by the output: each call renders the next frames, of any number, the same audio
-whatever they are cut into, and measures each stem as it played it (session_format.METER). The
-state wanted is set from another thread and taken up at the next beat.
+whatever they are cut into; it measures each stem as it played it (session_format.METER), where in
+the song each row of the measure began, and keeps the sound of each stem. The state wanted is set
+from another thread and taken up at the next beat.
 """
 
 import itertools
 import queue
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 
@@ -94,6 +96,18 @@ class Decision:
     kind: str
     state: str
     song_s: float
+
+
+class Measured(NamedTuple):
+    """Rows of the stems' meter measured whole [rows x stems * METER] (session_format.METER), how
+    far the music was through its effects at rest at the end of each [rows], the seconds of the
+    song each began at [rows] (session_format), and the sound of each stem as it played it, frame
+    by frame of the output, before the effects at rest [frames x stems x CHANNELS]."""
+
+    rows: np.ndarray
+    at_rest: np.ndarray
+    song_positions: np.ndarray
+    sounds: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -154,9 +168,15 @@ class Mixer:
         self._direct = Share(0, 1, direct_in(MUSIC_STARTS), direct_in(MUSIC_STARTS))
         self._vocals_due: tuple[int, int, float] | None = None  # output frame, length, gain
         self._meter = StemMeter(len(stems), rate)
+        self._played: list[np.ndarray] = []  # how each stem sounded [frames x stems x 2]
         self.decisions: queue.SimpleQueue[Decision] = queue.SimpleQueue()
         self._plan()
         self._decide(START)
+
+    @property
+    def stems(self) -> list[str]:
+        """The names of the stems of the song, in its order."""
+        return list(self._stems)
 
     def want(self, state: str) -> None:
         """The state the music is to follow from the next beat on."""
@@ -176,10 +196,12 @@ class Mixer:
             self._happen()
         return np.clip(out, -1.0, 1.0, out=out)  # the stems added up as their song was mixed
 
-    def measured(self) -> tuple[np.ndarray, np.ndarray]:
-        """The rows of the stems' meter (session_format.METER), and how far the music was through
-        its effects at rest at the end of each (session_format), since the last call."""
-        return self._meter.taken()
+    def measured(self) -> Measured:
+        """What the music measured since the last call, and how each stem sounded meanwhile."""
+        played = np.zeros((0, len(self._stems), CHANNELS), np.float32)
+        played = np.concatenate([played, *self._played])
+        self._played = []
+        return Measured(*self._meter.taken(), played)
 
     # --- the way through the song ---------------------------------------------------------
 
@@ -256,10 +278,11 @@ class Mixer:
                 into, leaving, coming = fade
                 sound = sound * leaving + from_frame(stem, into, count) * gain * coming
             part += sound
-            played.append(sound.mean(axis=1))
+            played.append(sound)
         part[:] = self._rest_effects.apply(part, self._direct.at(frames))
         moves = [self._moves[name] for name in self._stems]
-        self._meter.measure(played, frames, moves, self._direct)
+        self._meter.measure(played, frames, moves, self._direct, self._at)
+        self._played.append(np.stack(played, axis=1, dtype=np.float32))
 
     def _fading(self, count: int) -> tuple[int, np.ndarray, np.ndarray] | None:
         """Within the fade into the beat jumped to, for the next ``count`` frames: the frame of
@@ -462,29 +485,37 @@ class Mixer:
 class StemMeter:
     """How each of ``stems`` stems played, slice by slice of the output at ``rate``: METER_HZ
     rows a second, whatever the rate, each its lowest and highest sample and its gain at the end
-    of the slice (session_format.METER), and how far the music was through its effects at rest
-    then, the same whatever blocks it is measured in."""
+    of the slice (session_format.METER), how far the music was through its effects at rest
+    then, and where in the song the slice began; the same whatever blocks it is measured in."""
 
     def __init__(self, stems: int, rate: int) -> None:
         self._rate = rate
         self._rows = 0  # measured whole
         self._row = np.zeros((stems, len(METER)), dtype=np.float32)
+        self._position = 0.0  # where in the song the row being measured began
         self._measured: list[np.ndarray] = []
         self._at_rest: list[float] = []
+        self._positions: list[float] = []
 
-    def taken(self) -> tuple[np.ndarray, np.ndarray]:
-        """The rows measured whole since the last call [rows x stems * METER], and how far the
-        music was through its effects at rest at the end of each [rows]."""
-        rows = np.array(self._measured, dtype=np.float32).reshape(-1, self._row.size)
-        at_rest = np.array(self._at_rest, dtype=np.float32)
-        self._measured, self._at_rest = [], []
-        return rows, at_rest
+    def taken(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """What was measured whole since the last call: its rows, how far the music was through
+        its effects at rest and where in the song each began (Measured)."""
+        taken = (
+            np.array(self._measured, dtype=np.float32).reshape(-1, self._row.size),
+            np.array(self._at_rest, dtype=np.float32),
+            np.array(self._positions, dtype=np.float32),
+        )
+        self._measured, self._at_rest, self._positions = [], [], []
+        return taken
 
     def measure(
-        self, played: list[np.ndarray], frames: np.ndarray, gains: list[Move], direct: Move
-    ) -> None:
-        """Each stem as ``played`` on ``frames`` of the output, at the ``gains`` it played at,
-        the music heard on the direct path as much as ``direct`` says."""
+        self, played: list[np.ndarray], frames: np.ndarray, gains: list[Move], direct: Move,
+        song_frame: int,
+    ) -> None:  # fmt: skip
+        """Each stem as ``played`` on ``frames`` of the output [frames x CHANNELS], at the
+        ``gains`` it played at, the music heard on the direct path as much as ``direct`` says, the
+        first of the frames played from ``song_frame`` of the song and the rest on from there."""
+        mono = [sound.mean(axis=1) for sound in played]  # measured as one channel
         done = 0
         for _ in range(len(frames)):  # each turn measures at least a frame
             if done == len(frames):
@@ -492,7 +523,9 @@ class StemMeter:
             begin, end = int(frames[done]), self._row_begins(self._rows + 1)
             count = min(len(frames) - done, end - begin)
             first = begin == self._row_begins(self._rows)
-            for row, sound in zip(self._row, played, strict=True):
+            if first:
+                self._position = (song_frame + done) / self._rate
+            for row, sound in zip(self._row, mono, strict=True):
                 piece = sound[done : done + count]
                 low, high = float(piece.min()), float(piece.max())
                 row[LOW] = low if first else min(row[LOW], low)
@@ -503,6 +536,7 @@ class StemMeter:
                     row[GAIN] = float(gain.at(end - 1))
                 self._measured.append(self._row.ravel().copy())
                 self._at_rest.append(1.0 - float(direct.at(end - 1)))
+                self._positions.append(self._position)
                 self._rows += 1
 
     def _row_begins(self, row: int) -> int:

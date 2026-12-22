@@ -65,7 +65,13 @@ class TestFolder:
 
     def test_paths_of_the_files_written_by_brainflow_and_the_music(self, recorder):
         assert recorder.raw_csv == recorder.directory / "raw.csv"
-        assert recorder.audio_wav == recorder.directory / "audio.wav"
+        files = recorder.music
+        written = (files.recording, files.stems, files.rest_effects, files.song_positions)
+        assert written == tuple(
+            recorder.directory / name
+            for name in ("audio.wav", "stems.f32", "rest_effects.f32", "song_positions.f32")
+        )
+        assert files.stem_sound("bass") == recorder.directory / "stem_sounds" / "bass.flac"
 
 
 class TestConfigAndMeta:

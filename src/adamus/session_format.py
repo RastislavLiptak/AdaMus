@@ -9,11 +9,12 @@ agree on every key; typed here, a key renamed on one side only is a type error.
 import json
 import re
 import time
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, Self, TypedDict
 
-from adamus.constants import LINE_END, REST
+from adamus import constants as c
 from adamus.errors import AdamusError
 
 FOLDER_TIME = "%Y%m%d-%H%M%S"  # the local time the session started
@@ -92,7 +93,7 @@ class Event(EventFields):
 # song jumped to another beat (realtime.conductor).
 START, SWITCH, VOCALS_CHANGE, JUMP = "start", "switch", "vocals", "jump"
 INSTRUMENTS_CHANGE = "instruments"
-MUSIC_STARTS = REST  # the state the music follows until it is told another
+MUSIC_STARTS = c.REST  # the state the music follows until it is told another
 MUSIC_LOG = "music %s %s at %s of the song"  # what it did, the state it followed, where in it
 SECONDS_PER_MINUTE = 60
 # The levels of each stem as it played, before the effects at rest, in stems.f32: METER_HZ rows
@@ -105,6 +106,42 @@ METER = ("low", "high", "gain")  # its lowest and highest sample, and its gain a
 # MUSIC_START; a session whose MUSIC_START names none went through its occlusion alone, measured
 # in occlusion.f32.
 PRESENCE, OCCLUSION = "presence", "occlusion"  # the effects at rest, as MUSIC_START names them
+# The samples of the music's recording, of the sound of each stem and of a part of them played
+# back: 16 bits, as the stems are decoded (song_library), so they keep all the music played.
+SOUND_FORMAT = "PCM_16"
+# The sound of each stem as it played, at the rate of the recording of the music and as long, in
+# FLAC: lossless, and next to nothing where the stem is silent, as most are for most of a session.
+STEM_SOUND_SUFFIX = ".flac"
+
+
+@dataclass(frozen=True)
+class MusicFiles:
+    """Where the music of a session is recorded, in its folder."""
+
+    recording: Path  # what it played
+    stems: Path  # how each of its stems played (METER)
+    rest_effects: Path  # how far it was through its effects at rest
+    # where in its song it was: a float32 for each row of stems.f32, the seconds of the song its
+    # first frame played from; where the song jumped, a row does not follow on from the one
+    # before; a session from before it was recorded has none
+    song_positions: Path
+    # how each of its stems sounded as it played it, before the effects at rest: a file for each,
+    # by its name (stem_sound); a session from before they were recorded has none
+    stem_sounds: Path
+
+    @classmethod
+    def in_folder(cls, folder: Path) -> Self:
+        return cls(
+            recording=folder / c.FILE_AUDIO,
+            stems=folder / c.FILE_STEMS,
+            rest_effects=folder / c.FILE_REST_EFFECTS,
+            song_positions=folder / c.FILE_SONG_POSITIONS,
+            stem_sounds=folder / c.STEM_SOUNDS_DIR,
+        )
+
+    def stem_sound(self, name: str) -> Path:
+        """Where the sound of the stem ``name`` is recorded."""
+        return self.stem_sounds / (name + STEM_SOUND_SUFFIX)
 
 
 class SessionFacts(TypedDict):
@@ -230,7 +267,7 @@ def read_json(path: Path) -> Any:
 def read_jsonl(path: Path) -> list[Any]:
     """The lines of a .jsonl file of a session, each one JSON. A last line cut short, as when
     the program ended while writing it, is left out: what came before is the record."""
-    *lines, last = path.read_text(encoding="utf-8").split(LINE_END)
+    *lines, last = path.read_text(encoding="utf-8").split(c.LINE_END)
     try:
         ended = [json.loads(last)] if last else []
     except json.JSONDecodeError:

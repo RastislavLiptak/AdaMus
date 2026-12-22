@@ -6,9 +6,9 @@ It holds none of the data, which whoever reads it reads in the files, from where
 session (its folder, what it played, whether the focus model learned from the person of its
 recording) and the part (from when to when, over which tracks by their ids, none: every
 track; its samples, the lines of the recordings, the time of day of the logs, the seconds of
-the music, the steps). Its size does not grow with the part. Times are seconds of the timeline:
-0 is the first sample of EEG. A comment on a part says, before them, which comment it is and
-where it is kept.
+the music and of the sound of each stem, the steps). Its size does not grow with the part.
+Times are seconds of the timeline: 0 is the first sample of EEG. A comment on a part says,
+before them, which comment it is and where it is kept.
 """
 
 import json
@@ -23,10 +23,10 @@ from adamus import constants as c
 from adamus.datasets import person_of
 from adamus.evaluation.metrics import received_timestamps
 from adamus.evaluation.session_reader import SessionFolder, load_session_folder
-from adamus.server.api_models import AudioTrack, Comment
+from adamus.server.api_models import AudioTrack, ClipTrack, Comment
 from adamus.server.dashboard_sections import caution_of
-from adamus.server.timeline import SessionTracks, step_times
-from adamus.session_format import log_time, name_of
+from adamus.server.timeline import STEM_PREFIX, SessionTracks, step_times
+from adamus.session_format import MusicFiles, log_time, name_of
 from adamus.song_library import song_in
 
 SECONDS = 3  # decimals kept of a time
@@ -75,8 +75,9 @@ def part_data(
 ) -> dict[str, Any]:  # fmt: skip
     """The part, and where it lies in the files of the session: its samples (of raw.csv, and
     the n of an event), the lines of the recording played, the time of day the logs write, the
-    seconds of audio.wav, the k of the steps; None where it holds none (the music goes on for a
-    while after the last sample)."""
+    seconds of audio.wav, which are those of the sound of each stem too, the files of that sound
+    of the stems among its tracks (none recorded: none), the k of the steps; None where it holds
+    none (the music goes on for a while after the last sample)."""
     fs = session.fs
     stamps = received_timestamps(session)
     first = max(0, math.ceil(start_s * fs))
@@ -105,6 +106,7 @@ def part_data(
         else [log_time(time_of_day(stamps, fs, moment)) for moment in (start_s, end_s)]
     )
     data["audio_wav_s"] = None if audio is None else wav_seconds(audio, start_s, end_s)
+    data["stem_sounds"] = stem_sounds(session.directory, tracks, marked)
     data["ticks_k"] = [steps[0], steps[-1]] if steps else None
     return data
 
@@ -115,6 +117,16 @@ def wav_seconds(audio: AudioTrack, start_s: float, end_s: float) -> list[float] 
     if heard[1] <= 0 or heard[0] >= audio.duration_s:
         return None
     return [round(min(max(0.0, moment), audio.duration_s), SECONDS) for moment in heard]
+
+
+def stem_sounds(folder: Path, tracks: SessionTracks, marked: list[str] | None) -> list[str]:
+    """The files in ``folder`` of the sound of the stems among the tracks ``marked`` (None:
+    every track), each as its track is shown, and as far as they were recorded."""
+    files = MusicFiles.in_folder(folder)
+    every = [track for group in tracks.timeline.groups for track in group.tracks]
+    stems = [t for t in every if isinstance(t, ClipTrack) and (marked is None or t.id in marked)]
+    sounds = [files.stem_sound(stem.id.removeprefix(STEM_PREFIX)) for stem in stems]
+    return [str(sound.relative_to(folder)) for sound in sounds if sound.is_file()]
 
 
 def excerpt_data(

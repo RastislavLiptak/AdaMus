@@ -3,9 +3,11 @@
 # A test puts the runner into the phase that follows a session, which takes seconds otherwise.
 # pyright: reportPrivateUsage=false
 
+import io
 import json
 import re
 import shutil
+import tempfile
 import threading
 import time
 
@@ -30,10 +32,12 @@ from adamus.server.dashboard import PENDING
 from adamus.server.electrodes import electrodes_of, head_model
 from adamus.server.excerpt import excerpt_of
 from adamus.server.new_session import NAME_HINT, NewSession
+from adamus.server.part_sound import part_sound
 from adamus.server.session_catalogue import SessionCatalogue
 from adamus.server.session_runner import SessionRunner
 from adamus.server.song_adder import SongAdder
 from adamus.server.timeline import session_tracks
+from adamus.session_format import MusicFiles
 from adamus.song_library import AUDIO_FILE, stem_file
 from tests.support import synthetic_songs
 from tests.support.finished_sessions import synthetic_signals
@@ -72,6 +76,22 @@ class Api:
 @pytest.fixture
 def api(tmp_path, played):  # noqa: F811
     return Api(tmp_path, played)
+
+
+@pytest.fixture
+def kept(tmp_path, monkeypatch):
+    """The folder the program keeps its temporary files in, empty."""
+    folder = tmp_path / "temporary"
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    return folder
+
+
+def sound_of(folder, timeline, start_s, end_s, marked):
+    """The WAV file part_sound writes."""
+    into = io.BytesIO()
+    part_sound(folder, timeline, start_s, end_s, marked, into)
+    return into.getvalue()
 
 
 class TestToken:
@@ -123,7 +143,9 @@ class TestToken:
 class TestSessions:
     def test_a_page_of_sessions(self, api):
         page = api.client.get("/api/sessions", params={"offset": 0, "limit": 20}).json()
-        assert page == {"total": 1, "sessions": [{"id": api.session_id, "name": "S01"}]}
+        assert page == {
+            "total": 1, "sessions": [{"id": api.session_id, "name": "S01", "open_comments": 0}],
+        }  # fmt: skip
 
     @pytest.mark.parametrize(
         "query", [{"offset": -1, "limit": 5}, {"offset": 0, "limit": 0},
@@ -175,6 +197,36 @@ class TestSessions:
             "text": excerpt_of(folder, session_tracks(folder), 10.0, 20.0, marked)
         }
 
+    def test_the_sound_of_a_part_over_some_tracks_and_as_far_as_the_session_reaches(
+        self, api, kept
+    ):
+        folder = api.folder / "sessions" / api.session_id
+        timeline = session_tracks(folder).timeline
+        marked = ["signal-AF7", "stem-drums"]
+        answer = api.client.get(
+            f"/api/sessions/{api.session_id}/sound",
+            params={"start_s": 10, "end_s": 20, "tracks": ",".join(marked)},
+        )
+        assert answer.status_code == 200 and answer.headers["content-type"] == "audio/wav"
+        assert answer.content == sound_of(folder, timeline, 10.0, 20.0, marked)
+        whole = api.client.get(
+            f"/api/sessions/{api.session_id}/sound", params={"start_s": -1000, "end_s": 1e6}
+        )
+        assert whole.content == sound_of(folder, timeline, timeline.start_s, timeline.end_s, None)
+        assert not any(kept.iterdir())  # written for sending only
+
+    def test_stems_that_were_not_recorded_one_by_one_are_not_played_and_say_why(self, api, kept):
+        folder = api.folder / "sessions" / api.session_id
+        shutil.rmtree(MusicFiles.in_folder(folder).stem_sounds)
+        answer = api.client.get(
+            f"/api/sessions/{api.session_id}/sound",
+            params={"start_s": 10, "end_s": 20, "tracks": "stem-drums"},
+        )
+        assert (
+            answer.status_code == 409 and "Drums cannot be heard alone" in answer.json()["detail"]
+        )
+        assert not any(kept.iterdir())
+
     def test_a_part_is_written_out_as_far_as_the_session_reaches(self, api):
         folder = api.folder / "sessions" / api.session_id
         timeline = session_tracks(folder).timeline
@@ -184,12 +236,13 @@ class TestSessions:
         whole = excerpt_of(folder, session_tracks(folder), timeline.start_s, timeline.end_s, None)
         assert answer.json()["text"] == whole
 
+    @pytest.mark.parametrize("asked", ["excerpt", "sound"])
     @pytest.mark.parametrize(("start_s", "end_s"), [(20, 10), (10, 10), (1e6, 2e6)])
     def test_a_part_that_ends_before_it_begins_or_lies_outside_is_refused(
-        self, api, start_s, end_s
+        self, api, asked, start_s, end_s
     ):
         answer = api.client.get(
-            f"/api/sessions/{api.session_id}/excerpt", params={"start_s": start_s, "end_s": end_s}
+            f"/api/sessions/{api.session_id}/{asked}", params={"start_s": start_s, "end_s": end_s}
         )
         assert (answer.status_code, answer.json()["detail"]) == (
             422, "the part ends before it begins, or lies outside the session",
@@ -349,7 +402,7 @@ class TestSessions:
         api.client.get(f"/api/sessions/{api.session_id}/timeline")
         started = api.session_id.partition("_")[0]
         renamed = api.client.patch(f"/api/sessions/{api.session_id}", json={"name": " Karel 8 "})
-        assert renamed.json() == {"id": f"{started}_Karel 8", "name": "Karel 8"}
+        assert renamed.json() == {"id": f"{started}_Karel 8", "name": "Karel 8", "open_comments": 0}
         page = api.client.get("/api/sessions", params={"offset": 0, "limit": 5}).json()
         assert page["sessions"] == [renamed.json()]
         new = renamed.json()["id"]

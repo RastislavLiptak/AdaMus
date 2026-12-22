@@ -1,6 +1,8 @@
 // The timeline: its pyramids draw what the samples hold at any zoom, its scale and ruler, and
 // the rows it shares the height of the window between.
+import AVFoundation
 import Foundation
+import SwiftUI
 import Testing
 
 struct PyramidTests {
@@ -316,7 +318,7 @@ struct TimelineModelTests {
     @Test func aStemInClipsIsDrawnFromItsEnvelopeLowerThanTheMusicWhichIsWhatPlays() async throws {
         let stem = ClipTrack(
             id: "stem", title: "Stem", caption: nil, startS: 1, rateHz: 1, buckets: 2,
-            clips: [Clip(startS: 1, endS: 2)])
+            clips: [Clip(startS: 1, endS: 2, title: nil)])
         let music = AudioTrack(
             id: "sound", title: "Sound", caption: nil, startS: 3, durationS: 2, rateHz: 1, buckets: 2, level: [])
         let model = model(tracks: [.clips(stem), .audio(music)])
@@ -422,29 +424,15 @@ struct PlaybackTests {
         #expect(model.scrollX == 0 && model.playhead == 80)
     }
 
-    @Test func aPartIsPlayedOnlyWhereItIsOverTheMusicAndOnlyThere() throws {
-        let music = AudioTrack(
-            id: "sound", title: "Sound", caption: nil, startS: 20, durationS: 100, rateHz: 1, buckets: 100,
-            level: [])
-        let url = URL(filePath: "/nowhere/sound.wav")
-        let part = try #require(PartPlayer(part: MarkedPart(startS: 10, endS: 50), audio: music, url: url))
-        #expect(part.start == 20 && part.end == 50, "from where the music begins")
-        #expect(part.time == 20)
-        #expect(PartPlayer(part: MarkedPart(startS: 100, endS: 130), audio: music, url: url)?.end == 120)
-        #expect(
-            PartPlayer(part: MarkedPart(startS: 30, endS: 40, tracks: ["sound", "a"]), audio: music, url: url) != nil)
-        #expect(PartPlayer(part: MarkedPart(startS: 30, endS: 40, tracks: ["a"]), audio: music, url: url) == nil)
-        #expect(PartPlayer(part: MarkedPart(startS: 0, endS: 15), audio: music, url: url) == nil, "before it")
-        #expect(PartPlayer(part: MarkedPart(startS: 30, endS: 40), audio: nil, url: nil) == nil, "no music")
+    @Test func aPartIsPlayedAsFarAsItLiesInTheSessionWhateverTracksItIsOver() {
+        let part = PartPlayer(part: MarkedPart(startS: 10, endS: 50, tracks: ["signal-TP9"]), within: 0, 100)
+        #expect(part.start == 10 && part.end == 50 && part.time == 10)
+        let across = PartPlayer(part: MarkedPart(startS: -5, endS: 130), within: 0, 100)
+        #expect(across.start == 0 && across.end == 100, "as the program makes its sound")
     }
 
     @Test func aPartPlayedIsWhereItsPlayerIsAndIsPutOnlyWithinIt() {
-        let part = PartPlayer(
-            part: MarkedPart(startS: 40, endS: 50),
-            audio: AudioTrack(
-                id: "sound", title: "Sound", caption: nil, startS: 0, durationS: 200, rateHz: 1, buckets: 200,
-                level: []),
-            url: URL(filePath: "/nowhere/sound.wav"))!
+        let part = PartPlayer(part: MarkedPart(startS: 40, endS: 50), within: 0, 200)
         defer { part.stop() }
         part.played(to: 2.5)  // seconds into the part
         #expect(part.time == 42.5)
@@ -463,17 +451,73 @@ struct PlaybackTests {
         #expect(!part.playing, "nothing loaded to play")
     }
 
-    @Test func aPartWhoseSoundCannotBeReadSaysWhy() async {
-        let part = PartPlayer(
-            part: MarkedPart(startS: 40, endS: 50),
-            audio: AudioTrack(
-                id: "sound", title: "Sound", caption: nil, startS: 0, durationS: 200, rateHz: 1, buckets: 200,
-                level: []),
-            url: URL(filePath: "/nowhere/sound.wav"))!
+    @Test func theSoundTheProgramMadeOfAPartIsPlayedFromAFileKeptOnlyWhileItIs() async throws {
+        let part = PartPlayer(part: MarkedPart(startS: 40, endS: 41), within: 0, 200)
+        await part.load { try Self.wav(seconds: 1) }
+        #expect(part.problem == nil && part.player.currentItem != nil)
+        #expect(FileManager.default.fileExists(atPath: part.file.path))
+        part.togglePlayback()
+        #expect(part.playing)
+        part.stop()
+        #expect(!part.playing && part.player.currentItem == nil)
+        #expect(!FileManager.default.fileExists(atPath: part.file.path), "no sound is left behind")
+    }
+
+    @Test func aPartWhoseSoundTheProgramRefusesSaysWhatItSaid() async {
+        let part = PartPlayer(part: MarkedPart(startS: 40, endS: 50, tracks: ["stem-drums"]), within: 0, 200)
         defer { part.stop() }
-        #expect(part.problem == nil)
-        await part.load()
-        #expect(part.problem != nil)
+        await part.load { throw APIError(message: "Drums cannot be heard alone", status: 409) }
+        #expect(part.problem == "Drums cannot be heard alone" && part.player.currentItem == nil)
+    }
+
+    @Test func aSoundThePlayerCannotPlayIsSaidSo() async {
+        let part = PartPlayer(part: MarkedPart(startS: 40, endS: 50), within: 0, 200)
+        defer { part.stop() }
+        await part.load { Data("not a sound".utf8) }
+        #expect(part.problem == PartPlayer.unplayable && part.player.currentItem == nil)
+    }
+
+    @Test func aPartPutWhileItsSoundCamePlaysFromThere() async throws {
+        let part = PartPlayer(part: MarkedPart(startS: 40, endS: 50), within: 0, 200)
+        defer { part.stop() }
+        part.seek(to: 45)  // the playhead put before the sound came
+        await part.load { try Self.wav(seconds: 10) }
+        #expect(part.time == 45)
+        let clock = ContinuousClock()
+        let until = clock.now + .seconds(5)
+        while abs(part.player.currentTime().seconds - 5) > 0.01, clock.now < until {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(abs(part.player.currentTime().seconds - 5) <= 0.01, "5 s into the part")
+    }
+
+    @Test func aPartStoppedBeforeItsSoundCameKeepsNone() async {
+        let part = PartPlayer(part: MarkedPart(startS: 40, endS: 50), within: 0, 200)
+        let loading = Task {
+            await part.load {
+                while !Task.isCancelled { await Task.yield() }  // the sound comes all the same
+                return try Self.wav(seconds: 1)
+            }
+        }
+        loading.cancel()  // the sheet closed: its task cancelled, and the player stopped
+        part.stop()
+        await loading.value
+        #expect(part.player.currentItem == nil && !FileManager.default.fileExists(atPath: part.file.path))
+    }
+
+    /// A WAV file of silence ``seconds`` long, as the program sends one.
+    static func wav(seconds: Double) throws -> Data {
+        let url = FileManager.default.temporaryDirectory.appending(path: "AdaMus Tests \(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 2))
+        let frames = AVAudioFrameCount(seconds * 8000)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        buffer.frameLength = frames
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            try file.write(from: buffer)
+        }
+        return try Data(contentsOf: url)
     }
 
     @Test func aPlayheadOutOfViewAtPlayIsNotFollowedEvenOnceItComesIntoView() {
@@ -503,6 +547,29 @@ struct PartitioningTests {
         }
         let later = [1, 3, 5, 7][1...]  // a slice keeps the indices of what it was cut from
         #expect(later.partitioningIndex { $0 >= 5 } == 2)
+    }
+}
+
+struct InspectorTests {
+    @Test func eachButtonShowsItsPageAndHidesItOnceItIsSeenShowingIt() {
+        var inspector = TimelineInspector.Shown()
+        inspector.click(.comments, isSeen: true)
+        #expect(
+            inspector == TimelineInspector.Shown(isShown: true, page: .comments)
+                && inspector.shows(.comments, isSeen: true))
+        inspector.click(.logs, isSeen: true)
+        #expect(inspector == TimelineInspector.Shown(isShown: true, page: .logs), "the other page, still shown")
+        inspector.click(.logs, isSeen: true)
+        #expect(!inspector.isShown && !inspector.shows(.logs, isSeen: true), "hidden")
+        inspector.click(.logs, isSeen: true)
+        #expect(inspector.isShown, "shown again")
+    }
+
+    @Test func aButtonClickedWhereTheInspectorIsNotSeenShowsItsPage() {
+        var inspector = TimelineInspector.Shown(isShown: true, page: .comments)
+        #expect(!inspector.shows(.comments, isSeen: false), "beside the dashboard it is not seen")
+        inspector.click(.comments, isSeen: false)
+        #expect(inspector == TimelineInspector.Shown(isShown: true, page: .comments), "shown, not hidden")
     }
 }
 
@@ -540,12 +607,28 @@ struct LaneDrawingTests {
         let drawing = LaneDrawing(
             scale: TimeScale(leading: 0, pointsPerSecond: 10), from: 0, to: 4, pyramids: TrackPyramids())
         let lane = CGRect(x: 0, y: 100, width: 40, height: 60)
-        let clips = [Clip(startS: 0.5, endS: 1.5), Clip(startS: 2.5, endS: 3.5), Clip(startS: 6, endS: 7)]
+        let clips = [
+            Clip(startS: 0.5, endS: 1.5, title: nil), Clip(startS: 2.5, endS: 3.5, title: nil),
+            Clip(startS: 6, endS: 7, title: nil),
+        ]
         let regions = drawing.regions(of: clips, in: lane)
         #expect(regions.contains(CGPoint(x: 10, y: 130)) && regions.contains(CGPoint(x: 30, y: 130)))  // in each
         #expect(!regions.contains(CGPoint(x: 20, y: 130)))  // between them: nothing
         #expect(!regions.contains(CGPoint(x: 10, y: 100.5)))  // a little within its lane
         #expect(regions.boundingRect.maxX <= 35)  // the clip out of view is not drawn
+    }
+
+    @Test func theEnvelopeOfAClipIsUnderTheStripOfItsTitleWithinTheClip() {
+        let lane = CGRect(x: 0, y: 100, width: 40, height: 61)  // 60 above the hairline
+        let titled = ClipTrack(
+            id: "s", title: "Bass", caption: nil, startS: 0, rateHz: 1, buckets: 7,
+            clips: [Clip(startS: 0.5, endS: 1.5, title: "0:10.00–0:11.00"), Clip(startS: 1.5, endS: 2, title: nil)])
+        let envelope = LaneDrawing.underTitles(of: titled, in: lane)
+        #expect(envelope.minY == 100 + Metrics.clipInset + Metrics.strip, "under the strip")
+        #expect(envelope.maxY == 158, "within the clips")
+        let untitled = ClipTrack(
+            id: "s", title: "Bass", caption: nil, startS: 0, rateHz: 1, buckets: 7, clips: [titled.clips[1]])
+        #expect(LaneDrawing.underTitles(of: untitled, in: lane) == lane, "none named: the whole lane")
     }
 
     @Test func howFarTheSoundWasSteeredRisesFromTheBottomOfItsLaneAsHighAsEachValue() {
@@ -574,5 +657,108 @@ struct TimelineSamplesTests {
             consoles: [])
         let model = TimelineModel(timeline: timeline) { _ in URL(string: "http://sound.stub")! }
         await #expect(throws: TimelineModel.UnfitSamples(track: "AF7")) { try await model.load { _ in [1, 2] } }
+    }
+}
+
+@MainActor
+struct ClipTitleTests {
+    /// A title as wide as these tests need: a long clip's, at 100 points a second.
+    private static let title = "0:10.00–0:11.00"
+    private static let scale = TimeScale(leading: 0, pointsPerSecond: 100)
+    private static let rows = TimelineRow.rows(
+        of: [
+            TrackGroup(
+                title: "Stems", colour: .teal,
+                tracks: [
+                    .clips(
+                        ClipTrack(
+                            id: "bass", title: "Bass", caption: nil, startS: 0, rateHz: 1, buckets: 12,
+                            clips: [
+                                Clip(startS: 0.5, endS: 2.5, title: title),
+                                Clip(startS: 2.5, endS: 2.8, title: "0:30.00–0:30.30"),
+                                Clip(startS: 2.8, endS: 3, title: nil),
+                                Clip(startS: 3, endS: 12, title: "1:00.00–1:09.00"),
+                            ]))
+                ])
+        ], folded: [])
+
+    @Test func theTitleOfAClipInViewIsInAStripAlongTheTopOfWhatIsSeenOfIt() throws {
+        let titles = ClipTitle.placed(in: Self.rows, scale: Self.scale, from: 0, width: 400)
+        #expect(titles.map(\.text) == [Self.title, "0:30.00–0:30.30", "1:00.00–1:09.00"], "untitled: none")
+        let first = try #require(titles.first)
+        let row = Self.rows[1]
+        #expect(
+            first.clip
+                == CGRect(
+                    x: 50, y: row.top + Metrics.clipInset, width: 200,
+                    height: row.height - Metrics.hairline - 2 * Metrics.clipInset))
+        #expect(first.strip == CGRect(x: 50, y: first.clip.minY, width: 200, height: Metrics.strip))
+        #expect(first.colour == .teal && first.track == "Bass", "in the colour of its track, read by its title")
+        #expect(titles.last?.clip.maxX == 400, "only what is seen of it")
+        #expect(ClipTitle.placed(in: Self.rows, scale: Self.scale, from: 1300, width: 400).isEmpty, "out of view: none")
+    }
+
+    @Test func onlyTheClipsInViewAreNamedHoweverManyTheTrackHas() {
+        let clips = (0..<1000).map { Clip(startS: Double($0), endS: Double($0) + 0.5, title: "\($0)") }
+        let track = ClipTrack(
+            id: "bass", title: "Bass", caption: nil, startS: 0, rateHz: 1, buckets: 1000, clips: clips)
+        let rows = TimelineRow.rows(
+            of: [TrackGroup(title: "Stems", colour: .teal, tracks: [.clips(track)])], folded: [])
+        for left in [-100.0, 0, 120, 49_950, 99_960, 100_100] {
+            let named = ClipTitle.placed(in: rows, scale: Self.scale, from: left, width: 400).map(\.text)
+            let seen = clips.filter { $0.endS * 100 > left && $0.startS * 100 < left + 400 }.compactMap(\.title)
+            #expect(named == seen, "from \(left)")
+        }
+    }
+
+    @Test func aTitleStaysAtTheLeftOfTheViewWhileItsClipGoesOnPastIt() throws {
+        let scrolled = ClipTitle.placed(in: Self.rows, scale: Self.scale, from: 600, width: 400)
+        let long = try #require(scrolled.first { $0.text == "1:00.00–1:09.00" })
+        #expect(long.clip.minX == 600 && long.fits, "at the left edge of the view, seen")
+        #expect(scrolled.count == 1, "the clips gone out of view are not named")
+    }
+
+    @Test func aTitleThatDoesNotFitInWhatIsSeenOfItsClipIsLeftToTheTooltip() throws {
+        let width = ClipTitle.width(of: Self.title) + 2 * Metrics.bandTitleInset
+        #expect(width < 200, "a long clip has room for its title")
+        let titles = ClipTitle.placed(in: Self.rows, scale: Self.scale, from: 0, width: 400)
+        #expect(titles.map(\.fits) == [true, false, true], "30 points are too few")
+        let edge = ClipTitle.placed(in: Self.rows, scale: Self.scale, from: 250 - (width - 1), width: 400)
+        #expect(edge.first?.text == Self.title && edge.first?.fits == false, "a clip mostly out of view")
+    }
+
+    @Test(arguments: [ColorSchemeContrast.standard, .increased])
+    func aTitleInTheColourOfItsClipReadsAsWellAsSmallTextMustInLightAndDark(contrast: ColorSchemeContrast) {
+        for colour in Colour.allCases {
+            for scheme in [ColorScheme.light, .dark] {
+                var environment = EnvironmentValues()
+                environment.colorScheme = scheme
+                environment._colorSchemeContrast = contrast  // as Increase Contrast sets it
+                let text = colour.titleColor.resolve(in: environment)
+                let clip = colour.color.resolve(in: environment)
+                let window = Color(nsColor: .windowBackgroundColor).resolve(in: environment)
+                let under = [  // the clip's colour over the window, as its strip is drawn
+                    window.red, window.green, window.blue,
+                ].enumerated().map { index, behind in
+                    let over = [clip.red, clip.green, clip.blue][index]
+                    return Double(behind) * (1 - Palette.clip) + Double(over) * Palette.clip
+                }
+                #expect(text.opacity == 1)
+                let ratio = Self.contrast([Double(text.red), Double(text.green), Double(text.blue)], under)
+                #expect(ratio >= 7, "\(colour) on \(scheme), \(contrast) contrast: \(ratio)")
+            }
+        }
+    }
+
+    /// The contrast ratio of two colours of sRGB, as WCAG defines it, which the HIG goes by.
+    private static func contrast(_ one: [Double], _ other: [Double]) -> Double {
+        func linear(_ value: Double) -> Double {
+            value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        func luminance(_ rgb: [Double]) -> Double {
+            0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2])
+        }
+        let (a, b) = (luminance(one), luminance(other))
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
     }
 }

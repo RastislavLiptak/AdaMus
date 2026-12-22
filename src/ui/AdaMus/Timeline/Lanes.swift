@@ -1,9 +1,10 @@
-// The lanes of the timeline, drawn by one canvas for the span of time in view only: a signal or
-// a sound as its envelope (earlier layers faded behind the last, as the raw signal behind the
-// filtered one; how far a sound was steered faded behind it), a sound in clips as an editor
-// shows them, its envelope in each and nothing between, values as a line with the area
-// between it and their reference tinted by the side it lies on, under a strip of the spans of
-// time they are judged against, tinted and named, and a hairline under every row.
+// The lanes of the timeline, drawn by one canvas for the span of time in view only: a signal or a
+// sound as its envelope (earlier layers faded behind the last, as the raw signal behind the
+// filtered one; how far a sound was steered faded behind it), a sound in clips as an editor shows
+// them, its envelope in each and nothing between, under the strip their titles are written in over
+// the lanes (ClipTitles), values as a line with the area between it and their reference tinted by
+// the side it lies on, under a strip of the spans of time they are judged against, tinted and
+// named, and a hairline under every row.
 import SwiftUI
 
 /// The lanes of the whole session, as wide as it is at the zoom in view.
@@ -99,7 +100,8 @@ struct LaneDrawing {
             if let sound = pyramids[clips.id]?.first {
                 var inside = context
                 inside.clip(to: shown)
-                inside.fill(envelope(sound, reach: 1, in: lane), with: .color(colour.color))
+                inside.fill(
+                    envelope(sound, reach: 1, in: Self.underTitles(of: clips, in: lane)), with: .color(colour.color))
             }
         case .track(.curve(let curve), let colour):
             drawCurve(curve, colour: colour.color, in: lane, context: &context)
@@ -165,6 +167,15 @@ struct LaneDrawing {
         }
     }
 
+    /// Where the envelope of a sound in clips is drawn: under the strips of their titles, if any
+    /// has one, down to the bottom of the clips; the whole lane otherwise.
+    nonisolated static func underTitles(of clips: ClipTrack, in lane: CGRect) -> CGRect {
+        guard clips.clips.contains(where: { $0.title != nil }) else { return lane }
+        let top = lane.minY + Metrics.clipInset + Metrics.strip
+        let bottom = lane.maxY - Metrics.hairline - Metrics.clipInset
+        return CGRect(x: lane.minX, y: top, width: lane.width, height: bottom - top)
+    }
+
     /// The line through the values of ``steps``, in parts: a step without a value breaks it.
     /// Through the middle of each step, or held from its start to its end (``stepped``).
     func parts(of steps: ArraySlice<CurveStep>, stepped: Bool, in plot: CGRect) -> [[CGPoint]] {
@@ -207,7 +218,8 @@ struct LaneDrawing {
         return steps[max(first - 1, 0)..<min(last + 1, steps.endIndex)]
     }
 
-    /// The clips in view, each a rounded region of the lane from its start to its end.
+    /// The clips in view, each a rounded region of the lane from its start to its end, a little
+    /// within it.
     func regions(of clips: [Clip], in lane: CGRect) -> Path {
         var regions = Path()
         for clip in clips where clip.endS >= from && clip.startS <= to {

@@ -1,51 +1,71 @@
-// The inspector beside the timeline: the logs of the session, or the comments on its parts
-// (CommentsList), one at a time. A log is in columns: when a line came, who wrote it and what it
-// says, a warning or an error marked. A log shows the lines that came by the playhead, so that it
-// fills as the session is played back, as a terminal does: it opens at its newest line and stays
-// with the newest while it is scrolled to the end; scrolled up, even a little, it stays where it
-// is. A line is copied from its menu, which does not touch the playback (its text is not
-// selectable: the menu of selectable text would stand in for it). A Table cannot follow: it
-// tells nothing of where it is scrolled, and takes no scroll anchor.
+// The inspector beside the timeline: the logs of the session, one at a time by a segmented control
+// over them, or the comments on its parts (CommentsList) alone, each shown by its own button in the
+// toolbar (HIG "Toolbars": buttons that open nearby inspectors at its trailing edge), which hides
+// it again once it shows its page, as the Format and Document buttons of Pages do. A log is in
+// columns: when a line came, who wrote it and what it says, a warning or an error marked. A log
+// shows the lines that came by the playhead, so that it fills as the session is played back, as a
+// terminal does: it opens at its newest line and stays with the newest while it is scrolled to the
+// end; scrolled up, even a little, it stays where it is. A line is copied from its menu, which does
+// not touch the playback (its text is not selectable: the menu of selectable text would stand in
+// for it). A Table cannot follow: it tells nothing of where it is scrolled, and takes no scroll
+// anchor.
 import AppKit
 import SwiftUI
 
 struct TimelineInspector: View {
     let timeline: TimelineModel
     let comments: CommentsModel
-    @Binding var shown: Page
+    let page: Page
+    /// The log shown, by its place among them.
+    @Binding var log: Int
 
-    /// What the inspector shows: a log, by its place among them, or the comments.
+    /// What the inspector shows: the logs, or the comments.
     enum Page: Hashable {
-        case log(Int)
+        case logs
         case comments
     }
 
     var body: some View {
-        let consoles = timeline.timeline.consoles
-        VStack(spacing: 0) {
-            Picker("Inspector", selection: $shown) {
-                ForEach(Array(consoles.enumerated()), id: \.offset) { index, console in
-                    Text(console.title).tag(Page.log(index))
+        switch page {
+        case .logs:
+            let consoles = timeline.timeline.consoles
+            VStack(spacing: 0) {
+                Picker("Log", selection: $log) {
+                    ForEach(Array(consoles.enumerated()), id: \.offset) { index, console in
+                        Text(console.title).tag(index)
+                    }
                 }
-                Text("Comments").tag(Page.comments)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding()
-            Group {
-                switch shown {
-                case .log(let index) where consoles.indices.contains(index):
-                    let lines = consoles[index].lines
-                    LogTable(lines: lines, heard: Self.heard(lines, by: timeline.playhead))
-                        .equatable()
-                        .id(index)  // another log: opened anew, at its newest line
-                case .log:
-                    EmptyView()
-                case .comments:
-                    CommentsList(comments: comments, timeline: timeline)
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding()
+                Group {
+                    if consoles.indices.contains(log) {
+                        let lines = consoles[log].lines
+                        LogTable(lines: lines, heard: Self.heard(lines, by: timeline.playhead))
+                            .equatable()
+                            .id(log)  // another log: opened anew, at its newest line
+                    }
                 }
+                .frame(maxHeight: .infinity)  // the picker at the top, whatever is under it
             }
-            .frame(maxHeight: .infinity)  // the picker at the top, whatever is under it
+        case .comments:
+            CommentsList(comments: comments, timeline: timeline)
+        }
+    }
+
+    /// Whether the inspector is shown, and which page: a button of the toolbar shows its page,
+    /// or hides it when it is seen showing it already.
+    struct Shown: Equatable {
+        var isShown = false
+        var page = Page.logs
+
+        /// Whether it is seen showing ``page``, ``isSeen`` telling whether it is seen at all.
+        func shows(_ page: Page, isSeen: Bool) -> Bool { isSeen && isShown && self.page == page }
+
+        /// The button of ``page`` clicked: hidden if it is seen showing it, shown with it otherwise.
+        mutating func click(_ page: Page, isSeen: Bool) {
+            isShown = !shows(page, isSeen: isSeen)
+            self.page = page
         }
     }
 

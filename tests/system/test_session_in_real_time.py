@@ -92,8 +92,8 @@ def test_session_folder_holds_every_file(runs):
     """A session without the user interface: no activity.jsonl."""
     assert {path.name for path in runs["first"]["folder"].iterdir()} == {
         "config.yaml", "focus_model.json", "meta.json", "raw.csv", "filtered.f32", "ticks.jsonl",
-        "events.jsonl", "audio.wav", "stems.f32", "rest_effects.f32", "song", "adamus.log",
-        "metrics.json",
+        "events.jsonl", "audio.wav", "stems.f32", "rest_effects.f32", "song_positions.f32",
+        "stem_sounds", "song", "adamus.log", "metrics.json",
     }  # fmt: skip
 
 

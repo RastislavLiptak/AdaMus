@@ -9,11 +9,12 @@ The songs of the library are shown, played and deleted through it too: a song is
 recording in the background while the app follows it, into a draft, which goes into the library
 once named, as a song of the library is changed in one; a session keeps a copy of its song, which
 its overview shows and plays as it was then. A part of the timeline of a session is told where
-its data lies, and is commented on (server.comments).
+its data lies and played, and is commented on (server.comments).
 """
 
 import os
 import secrets
+import tempfile
 import threading
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -23,6 +24,7 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 
 from adamus import constants as c
 from adamus.errors import AdamusError
@@ -56,12 +58,13 @@ from adamus.server.dashboard import UNREADABLE_PROBLEMS, dashboard_of, why_unrea
 from adamus.server.electrodes import electrodes_of, head_model
 from adamus.server.excerpt import comment_excerpt, excerpt_of
 from adamus.server.new_session import NAME_HINT, NewSession
+from adamus.server.part_sound import part_sound
 from adamus.server.session_catalogue import SessionCatalogue
 from adamus.server.session_runner import SessionRunner
 from adamus.server.song_adder import SongAdder
 from adamus.server.songs import adding_view, page_of, song_view
 from adamus.server.timeline import MUSIC, SessionTracks, session_tracks
-from adamus.session_format import is_session_name
+from adamus.session_format import MusicFiles, is_session_name
 from adamus.song_library import AUDIO_FILE, Library, cover_in, stem_files
 
 TOKEN_HEADER = "X-AdaMus-Token"
@@ -73,6 +76,7 @@ BINARY = "application/octet-stream"
 SOUND = "/sound"  # the end of the address of a sound: of a track, of a song
 COVER = "/cover"  # the end of the address of the picture of a song
 AUDIO = "audio/wav"  # what a session records
+WAV = Path(c.FILE_AUDIO).suffix  # of a sound of a session written to be sent
 # What the app is told a file of a song is, by its suffix: its sounds are Apple Lossless in MP4,
 # and its cover a picture.
 MEDIA_TYPES = {".m4a": "audio/mp4", ".jpg": "image/jpeg", ".png": "image/png"}
@@ -166,7 +170,7 @@ def create_api() -> FastAPI:
     )  # fmt: skip
     add_session_routes(api)
     add_change_routes(api)
-    add_excerpt_route(api)
+    add_part_routes(api)
     add_comment_routes(api)
     add_electrode_routes(api)
     add_new_session_routes(api)
@@ -246,7 +250,8 @@ def add_session_routes(api: FastAPI) -> None:
 
     @api.get("/api/sessions/{session_id}/tracks/{track_id}" + SOUND)
     def sound(services: Using, session_id: str, track_id: str) -> FileResponse:
-        path = folder_of(services, session_id) / c.FILE_AUDIO  # the one sound a session has
+        # of the tracks, only the music plays whole
+        path = MusicFiles.in_folder(folder_of(services, session_id)).recording
         if track_id != MUSIC or not path.is_file():
             raise HTTPException(NOT_FOUND, f"no sound of {track_id}")
         return FileResponse(path, media_type=AUDIO)
@@ -326,22 +331,53 @@ def add_electrode_routes(api: FastAPI) -> None:
             raise HTTPException(INVALID, why_unreadable(folder, problem)) from problem
 
 
-def add_excerpt_route(api: FastAPI) -> None:
-    """A part of the timeline of a stored session: where it lies in the files of the session."""
+def add_part_routes(api: FastAPI) -> None:
+    """A part of the timeline of a stored session, over the tracks marked (``tracks``: their
+    ids, by commas; none: every track): where it lies in the files of the session, and what it
+    sounds like (server.part_sound)."""
 
     @api.get("/api/sessions/{session_id}/excerpt")
     def excerpt(
         services: Using, session_id: str, start_s: float, end_s: float, tracks: str | None = None
     ) -> Excerpt:
-        """``tracks``: the ids of the tracks marked, by commas; none: every track."""
         shown = tracks_of(services, session_id)
-        start, end = max(start_s, shown.timeline.start_s), min(end_s, shown.timeline.end_s)
-        if end <= start:
-            raise HTTPException(
-                INVALID, "the part ends before it begins, or lies outside the session"
-            )
-        marked = None if tracks is None else tracks.split(TRACKS_SEPARATOR)
-        return Excerpt(text=excerpt_of(folder_of(services, session_id), shown, start, end, marked))
+        start, end = within(shown, start_s, end_s)
+        return Excerpt(
+            text=excerpt_of(folder_of(services, session_id), shown, start, end, marked_in(tracks))
+        )
+
+    @api.get("/api/sessions/{session_id}" + SOUND)
+    def part(
+        services: Using, session_id: str, start_s: float, end_s: float, tracks: str | None = None
+    ) -> FileResponse:
+        shown = tracks_of(services, session_id)
+        start, end = within(shown, start_s, end_s)
+        folder = folder_of(services, session_id)
+        handle, name = tempfile.mkstemp(suffix=WAV)  # deleted once sent
+        written = Path(name)
+        with os.fdopen(handle, "wb") as file:
+            try:
+                part_sound(folder, shown.timeline, start, end, marked_in(tracks), file)
+            except AdamusError as problem:
+                written.unlink()
+                raise HTTPException(CONFLICT, str(problem)) from problem
+            except BaseException:
+                written.unlink()
+                raise
+        return FileResponse(written, media_type=AUDIO, background=BackgroundTask(written.unlink))
+
+
+def within(shown: SessionTracks, start_s: float, end_s: float) -> tuple[float, float]:
+    """The part from ``start_s`` to ``end_s`` as far as it lies in the session."""
+    start, end = max(start_s, shown.timeline.start_s), min(end_s, shown.timeline.end_s)
+    if end <= start:
+        raise HTTPException(INVALID, "the part ends before it begins, or lies outside the session")
+    return start, end
+
+
+def marked_in(tracks: str | None) -> list[str] | None:
+    """The tracks of a part, by their ids as the address gives them; None: every track."""
+    return None if tracks is None else tracks.split(TRACKS_SEPARATOR)
 
 
 def add_comment_routes(api: FastAPI) -> None:

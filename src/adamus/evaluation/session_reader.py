@@ -23,6 +23,7 @@ from adamus.session_format import (
     RAW_SEPARATOR,
     Event,
     Meta,
+    MusicFiles,
     Tick,
     read_json,
     read_jsonl,
@@ -66,6 +67,11 @@ class SessionFolder:
         """The REST and FOCUS blocks."""
         return [s for s in self.spans if s.label != c.FREE]
 
+    @property
+    def music(self) -> MusicFiles:
+        """Where its music is recorded."""
+        return MusicFiles.in_folder(self.directory)
+
     def event(self, kind: str) -> Event | None:
         """The first event of a kind, or None."""
         return next((event for event in self.events if event["type"] == kind), None)
@@ -88,7 +94,7 @@ class SessionFolder:
         """The stems of the song the music played, in their order, and how each played, row by
         row of stems.f32 [rows x stems x METER]; None without the song or the meter. A last row
         cut short, as when the session ended mid-write, is left out."""
-        path = self.directory / c.FILE_STEMS
+        path = self.music.stems
         if self.song is None or not path.is_file():
             return None
         names = list(song_in(self.song).stems)
@@ -104,10 +110,18 @@ class SessionFolder:
         began = self.event(EVENT_MUSIC_START)
         if began is None:
             return None
-        path = self.directory / (c.FILE_REST_EFFECTS if "effects" in began else c.FILE_OCCLUSION)
+        path = self.music.rest_effects if "effects" in began else self.directory / c.FILE_OCCLUSION
         if not path.is_file():
             return None
         return began.get("effects", [OCCLUSION]), np.fromfile(path, dtype=np.float32)
+
+    def song_positions(self) -> np.ndarray | None:
+        """Where in its song the music was as each row of its stems' meter began (seconds,
+        session_format); None from before they were recorded."""
+        path = self.music.song_positions
+        if not path.is_file():
+            return None
+        return np.fromfile(path, dtype=np.float32)
 
     def music_moves(self) -> list[tuple[float, str, float]]:
         """What the music did, as adamus.log says (session_format.MUSIC_LOG): when it was

@@ -4,7 +4,8 @@
 // moves; the playhead runs across them. The toolbar zooms, and so does a pinch. A drag with
 // Shift marks a part of the session over every track, with Option over the tracks it crosses (as
 // Option drags a rectangle across lines of text), to see where its data lies or to comment on it
-// (MarkedPartSheet); the comments not resolved yet are tinted over the lanes they are about.
+// (MarkedPartSheet); the comments not resolved yet are tinted over the lanes they are about, and
+// the clips are named, in view, where in their song they came from (ClipTitles).
 import SwiftUI
 
 struct TimelineView: View {
@@ -59,6 +60,7 @@ struct LaneScroller: View {
                 .overlay(alignment: .topLeading) {
                     Marks(model: model, comments: comments, rows: rows).allowsHitTesting(false)
                 }
+                .overlay(alignment: .topLeading) { ClipTitles(model: model, rows: rows) }
                 .gesture(  // a click or a drag moves the playhead there, as on the ruler
                     DragGesture(minimumDistance: 0).onChanged { drag in model.seek(toLanesX: drag.location.x) }
                 )

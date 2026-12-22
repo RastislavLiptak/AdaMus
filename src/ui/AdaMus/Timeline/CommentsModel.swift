@@ -11,6 +11,10 @@ final class CommentsModel {
     private(set) var all: [Comment] = []
     /// The comments not resolved yet: those the timeline shows.
     var open: [Comment] { all.filter { !$0.resolved } }
+    /// How many are not resolved yet, once they have been read.
+    var openCount: Int? { isRead ? open.count : nil }
+    /// Whether they have been read, at least once.
+    private(set) var isRead = false
     /// Why the comments could not be read or changed, until they next are.
     private(set) var problem: String?
     /// The comment added last from this window, until the list has scrolled to it.
@@ -31,8 +35,9 @@ final class CommentsModel {
         self.session = session
     }
 
+    /// The comments as they are now; while they cannot be read, how many are open is not known.
     func load() async {
-        await changed { try await $0.comments(of: $1) }
+        if await !changed({ try await $0.comments(of: $1) }) { isRead = false }
     }
 
     /// A new comment on ``part``, after the others; what the program refused is thrown, for the
@@ -40,6 +45,7 @@ final class CommentsModel {
     func add(_ text: String, on part: MarkedPart) async throws {
         let new = NewComment(startS: part.startS, endS: part.endS, tracks: part.tracks, text: text)
         all = try await api.add(new, to: session)
+        isRead = true
         problem = nil
         added = all.last?.id
     }
@@ -70,6 +76,7 @@ final class CommentsModel {
     private func changed(_ asked: (APIClient, String) async throws -> [Comment]) async -> Bool {
         do {
             all = try await asked(api, session)
+            isRead = true
             problem = nil
             return true
         } catch {

@@ -294,7 +294,7 @@ def audio_metrics(session: SessionFolder) -> dict[str, Any]:
     """The metrics of the music as it was heard: how often it dropped out, and how it followed
     the control; the second null when there is no audio.wav that can be read."""
     try:
-        mono, rate = read_audio(session.directory / c.FILE_AUDIO)
+        mono, rate = read_audio(session.music.recording)
     except soundfile.SoundFileError:  # also when the file is not there
         return {"audio_dropouts": dropouts(session), "music_following": None}
     return {

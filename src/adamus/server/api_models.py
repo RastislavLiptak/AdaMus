@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 class SessionSummary(BaseModel):
     id: str  # the folder of the session: for the program only
     name: str  # the name the operator gave it
+    open_comments: int | None  # comments on it not resolved yet; None: they cannot be read
 
 
 class SessionRename(BaseModel):
@@ -129,11 +130,13 @@ class AudioTrack(EnvelopeTrack):
 class Clip(BaseModel):
     start_s: float
     end_s: float
+    title: str | None  # written along its top, where it fits
 
 
 class ClipTrack(EnvelopeTrack):
     """A sound heard in clips, as an editor of video or sound shows them: each where it played,
-    with its envelope in it, and nothing between them."""
+    with its envelope in it, and nothing between them; each named, as an editor names a clip by
+    where in its source it lies."""
 
     kind: Literal["clips"] = "clips"
     clips: list[Clip]

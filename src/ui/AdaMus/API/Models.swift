@@ -7,6 +7,8 @@ import Foundation
 struct SessionSummary: Decodable, Identifiable, Hashable {
     let id: String
     let name: String
+    /// How many comments on it are not resolved yet; none known while they cannot be read.
+    var openComments: Int?
 }
 
 /// What a session is to be called from now on.
@@ -22,7 +24,7 @@ struct SessionPage: Decodable {
 // MARK: - Values
 
 /// A colour of the palette, by the name of its hue; what it stands for, the program says.
-enum Colour: String, Decodable, Hashable, Sendable {
+enum Colour: String, Decodable, Hashable, Sendable, CaseIterable {
     case orange, indigo, gray, teal, pink, purple
 }
 
@@ -114,10 +116,13 @@ struct AudioTrack: Decodable, Hashable, Sendable, EnvelopeTrack {
 struct Clip: Decodable, Hashable, Sendable {
     let startS: Double
     let endS: Double
+    /// Written along its top, where it fits, and otherwise shown at the pointer over it: where in
+    /// its source it came from.
+    let title: String?
 }
 
 /// Sound heard in clips, as an editor of video or sound shows them: its envelope only where it
-/// played.
+/// played, each clip named.
 struct ClipTrack: Decodable, Hashable, Sendable, EnvelopeTrack {
     let id: String
     let title: String

@@ -13,9 +13,9 @@ from adamus.errors import AdamusError
 from adamus.realtime import song_player
 from adamus.realtime.rest_effects import RestEffects, makeup_gains
 from adamus.realtime.song_player import SongPlayer, output_index
-from adamus.session_format import METER, METER_HZ, START, SWITCH
+from adamus.session_format import METER, METER_HZ, START, STEM_SOUND_SUFFIX, SWITCH, MusicFiles
 from adamus.song_analysis import rest_of
-from adamus.song_library import FULL_SCALE, Library, analysis_in, stems_in
+from adamus.song_library import CHANNELS, FULL_SCALE, Library, analysis_in, stems_in
 from tests.support import stand_in_songs
 from tests.support.stand_in_outputs import stand_in_output
 from tests.support.stand_in_songs import SONG, place_song
@@ -115,9 +115,9 @@ def test_an_output_plugged_in_since_portaudio_started_is_found(monkeypatch):
 
 
 def test_what_the_output_is_given_is_recorded_as_it_was_given(player, tmp_path):
-    wav = tmp_path / "audio.wav"
+    wav = MusicFiles.in_folder(tmp_path).recording
     player.prepare(tmp_path / "song")
-    player.start(wav, tmp_path / "stems.f32", tmp_path / "rest_effects.f32")
+    player.start(MusicFiles.in_folder(tmp_path))
     stream = StandInOutput.made[-1]
     assert (stream.rate, stream.device, stream.started) == (DEVICE_RATE, 1, True)
     stream.ask(40)
@@ -155,18 +155,21 @@ def test_the_stems_of_the_bed_are_told_as_loud_as_the_song_plays_them_at_rest(pl
     assert player.rest == rest_of(analysis_in(song))
 
 
-def test_how_each_stem_played_and_its_effects_at_rest_are_measured_beside_the_recording(
+def test_how_each_stem_played_its_effects_at_rest_and_where_in_the_song_it_was_are_measured(
     player, tmp_path
 ):
-    meter, rest_effects = tmp_path / "stems.f32", tmp_path / "rest_effects.f32"
+    files = MusicFiles.in_folder(tmp_path)
     player.prepare(tmp_path / "song")
-    player.start(tmp_path / "audio.wav", meter, rest_effects)
+    player.start(files)
     StandInOutput.made[-1].ask(40)
     player.stop()
-    rows = np.fromfile(meter, dtype=np.float32).reshape(-1, len(STEMS), len(METER))
+    rows = np.fromfile(files.stems, dtype=np.float32).reshape(-1, len(STEMS), len(METER))
     assert len(rows) == 40 * BLOCK // (DEVICE_RATE // METER_HZ)  # every slice played
-    measured = np.fromfile(rest_effects, dtype=np.float32)
+    measured = np.fromfile(files.rest_effects, dtype=np.float32)
     assert np.array_equal(measured, np.ones(len(rows)))  # all through them at rest
+    positions = np.fromfile(files.song_positions, dtype=np.float32).astype(float)
+    assert len(positions) == len(rows)
+    assert np.diff(positions) == pytest.approx(1 / METER_HZ, abs=1e-5)  # on through the song
     gains = dict(zip(STEMS, rows[-1, :, 2], strict=True))  # in the order of the song
     rest = rest_of(stand_in_songs.analysis())  # its bed: the bass and the other instruments
     assert gains == pytest.approx({name: rest.get(name, 0.0) for name in STEMS})  # as it began
@@ -175,9 +178,26 @@ def test_how_each_stem_played_and_its_effects_at_rest_are_measured_beside_the_re
     assert np.all(drums[:, :2] == 0)
 
 
+def test_the_sound_of_each_stem_is_recorded_by_its_name_as_long_as_the_music(player, tmp_path):
+    files = MusicFiles.in_folder(tmp_path)
+    player.prepare(tmp_path / "song")
+    player.start(files)
+    StandInOutput.made[-1].ask(40)
+    player.stop()
+    music = soundfile.info(str(files.recording))
+    played = {name: soundfile.read(files.stem_sound(name), dtype="float32") for name in STEMS}
+    assert sorted(path.name for path in files.stem_sounds.iterdir()) == sorted(
+        name + STEM_SOUND_SUFFIX for name in STEMS
+    )
+    assert {rate for _, rate in played.values()} == {music.samplerate}
+    assert {sound.shape for sound, _ in played.values()} == {(music.frames, CHANNELS)}
+    assert np.abs(played["other"][0]).max() > 0  # the bed plays at rest
+    assert np.all(played["drums"][0] == 0)  # the drums do not
+
+
 def test_the_music_follows_the_state_it_is_told(player, tmp_path):
     player.prepare(tmp_path / "song")
-    player.start(tmp_path / "audio.wav", tmp_path / "stems.f32", tmp_path / "rest_effects.f32")
+    player.start(MusicFiles.in_folder(tmp_path))
     stream = StandInOutput.made[-1]
     stream.ask(10)
     player.want(c.FOCUS)
@@ -193,7 +213,7 @@ def test_the_music_follows_the_state_it_is_told(player, tmp_path):
 
 def test_a_block_the_output_played_before_it_was_ready_is_counted(player, tmp_path):
     player.prepare(tmp_path / "song")
-    player.start(tmp_path / "audio.wav", tmp_path / "stems.f32", tmp_path / "rest_effects.f32")
+    player.start(MusicFiles.in_folder(tmp_path))
     stream = StandInOutput.made[-1]
     late, on_time = SimpleNamespace(output_underflow=True), SimpleNamespace(output_underflow=False)
     for status in (late, on_time, late, None):
@@ -204,7 +224,7 @@ def test_a_block_the_output_played_before_it_was_ready_is_counted(player, tmp_pa
 
 def test_a_failure_of_the_music_is_told_and_the_output_gets_silence(player, tmp_path, monkeypatch):
     player.prepare(tmp_path / "song")
-    player.start(tmp_path / "audio.wav", tmp_path / "stems.f32", tmp_path / "rest_effects.f32")
+    player.start(MusicFiles.in_folder(tmp_path))
     stream = StandInOutput.made[-1]
 
     def broken(frames):
@@ -224,7 +244,7 @@ def test_an_output_that_has_gone_is_told(player, tmp_path, monkeypatch):
     player._outputs = lambda: present
     monkeypatch.setattr(song_player, "WATCH_S", 0.0)
     player.prepare(tmp_path / "song")
-    player.start(tmp_path / "audio.wav", tmp_path / "stems.f32", tmp_path / "rest_effects.f32")
+    player.start(MusicFiles.in_folder(tmp_path))
     assert player.problem() is None
     present.clear()
     assert player.problem() == (
@@ -256,7 +276,7 @@ def test_stopping_is_safe_whatever_was_started(player, tmp_path, monkeypatch):
         sounddevice.PortAudioError("no output")))  # fmt: skip
     player.prepare(tmp_path / "song")
     with pytest.raises(sounddevice.PortAudioError):
-        player.start(tmp_path / "audio.wav", tmp_path / "stems.f32", tmp_path / "rest_effects.f32")
+        player.start(MusicFiles.in_folder(tmp_path))
     player.stop()  # the recording that was opened is closed, its thread ended
     assert player._writer is None and (tmp_path / "audio.wav").is_file()
     player.stop()
@@ -270,7 +290,7 @@ def test_a_recording_that_cannot_be_written_is_told_and_takes_no_more(
 
     monkeypatch.setattr(soundfile.SoundFile, "write", full)
     player.prepare(tmp_path / "song")
-    player.start(tmp_path / "audio.wav", tmp_path / "stems.f32", tmp_path / "rest_effects.f32")
+    player.start(MusicFiles.in_folder(tmp_path))
     stream = StandInOutput.made[-1]
     stream.ask(1)
     player._writer.join(timeout=5)  # it ended, having kept why

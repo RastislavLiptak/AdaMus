@@ -9,9 +9,11 @@ signal the detector worked on. filtered.f32 holds the window of every step; the 
 overlap, so each adds what it ends with that the step before did not cover: the hop, or its
 whole window when it is the first or follows a gap. The music is an envelope with one bucket
 per sample of EEG; it begins when its first frame went to the output, once the stream had. Each
-stem of it is its envelope in clips where it played and was heard, in a group of their own
-under the music, which folds apart from it, and under them how far the music was through each
-of its effects at rest (realtime.rest_effects), in a group of their own.
+stem of it is its envelope in clips where it played and was heard, cut where its song jumped,
+each named by where in the song it came from (as an editor names a clip by where in its source
+it lies), in a group of their own under the music, which folds apart from it, and under them
+how far the music was through each of its effects at rest (realtime.rest_effects), in a group of
+their own.
 Then come the blocks the person was asked to keep, the chance of focus after every step (and
 which steps had a signal too disturbed to use), and which state the music was told to follow.
 The lines of adamus.log come with the moment each was written, so that playing the session
@@ -21,6 +23,7 @@ each at the sample it came with. The app is told what to draw only: titles, grou
 captions, the colours of the palette and what they stand for.
 """
 
+import itertools
 import math
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -57,6 +60,7 @@ from adamus.session_format import (
     OCCLUSION,
     PRESENCE,
     read_log_line,
+    song_place,
 )
 from adamus.song_analysis import decibels, quiet_runs, unheard
 from adamus.stems import shown, title_of
@@ -68,6 +72,9 @@ DECIMAL = 10.0
 MUSIC, DETECTION, CONTROL = "music", "detection", "control"
 SIGNAL_PREFIX = "signal-"  # then the name of the electrode
 STEM_PREFIX = "stem-"  # then the name of the stem
+# A row of a stems' meter that began further than this from where the row before led in its song
+# began where the song jumped: half a row, as a row ends where the next begins to a frame.
+SEAM_S = 0.5 / METER_HZ
 TITLES = {MUSIC: "Music", DETECTION: "Detection", CONTROL: "Music Control",
           PRESENCE: "Presence Cut", OCCLUSION: "Occlusion"}  # fmt: skip
 # the groups of the tracks, from the top: what was heard, the stems it was heard in, the effects
@@ -208,7 +215,7 @@ def music_track(
     """The music and its envelope, placed where it began; None without audio or without a
     start of it."""
     try:
-        mono, rate = read_audio(session.directory / c.FILE_AUDIO)
+        mono, rate = read_audio(session.music.recording)
     except soundfile.SoundFileError:  # also when the file is not there
         return None
     began = session.music_began
@@ -304,12 +311,14 @@ def stem_tracks(
     session: SessionFolder, start_s: float
 ) -> tuple[list[Track], dict[str, np.ndarray]]:
     """Each stem of the music, beginning with the music at ``start_s``: its envelope in clips
-    where it played and was heard (song_analysis.unheard, against the loudest any stem played);
-    none without its stems' meter, or the song it played."""
+    where it played and was heard (song_analysis.unheard, against the loudest any stem played),
+    cut and named by where in its song they came from where that was recorded; none without its
+    stems' meter, or the song it played."""
     meter = session.stem_meter()
     if meter is None:
         return [], {}
     names, rows = meter
+    positions = session.song_positions()
     low, high, gain = (rows[:, :, METER.index(column)] for column in ("low", "high", "gain"))
     peaks = np.maximum(np.abs(low), np.abs(high))  # of each stem, row by row
     loudest = float(peaks.max(initial=0.0)) or 1.0  # all silent: none heard
@@ -323,7 +332,7 @@ def stem_tracks(
         tracks.append(ClipTrack(
             id=track_id, title=title_of(name), caption=None, start_s=start_s,
             duration_s=len(rows) / METER_HZ, rate_hz=METER_HZ, buckets=len(rows),
-            clips=clips_of(played, start_s),
+            clips=clips_of(played, start_s, positions),
         ))  # fmt: skip
         data[track_id] = np.concatenate([low[:, index], high[:, index]]).astype(SAMPLE_TYPE)
     return tracks, data
@@ -351,13 +360,30 @@ def effect_tracks(session: SessionFolder, start_s: float) -> list[Track]:
     ]  # fmt: skip
 
 
-def clips_of(playing: np.ndarray, start_s: float) -> list[Clip]:
+def seams_of(positions: np.ndarray) -> list[int]:
+    """The rows of a stems' meter where its song jumped, by where in the song each row began
+    (session_format): those that do not follow on from the row before, by its length within
+    SEAM_S."""
+    jumped = np.abs(np.diff(positions.astype(np.float64)) - 1 / METER_HZ) > SEAM_S
+    return (np.flatnonzero(jumped) + 1).tolist()
+
+
+def clips_of(playing: np.ndarray, start_s: float, positions: np.ndarray | None) -> list[Clip]:
     """Each run of the rows of a stems' meter, METER_HZ a second from ``start_s``, in which a
-    stem played."""
-    return [
-        Clip(start_s=start_s + a / METER_HZ, end_s=start_s + b / METER_HZ)
-        for a, b in quiet_runs(~playing, 0.0, 1 / METER_HZ)
-    ]
+    stem played; where ``positions`` tells where in the song each row began, cut where the song
+    jumped and named by where in it the clip came from, as far as they reach."""
+    seams = [] if positions is None else seams_of(positions)
+    clips = []
+    for a, b in quiet_runs(~playing, 0.0, 1 / METER_HZ):
+        for x, y in itertools.pairwise([a, *(seam for seam in seams if a < seam < b), b]):
+            title = None
+            if positions is not None and y <= len(positions):
+                begin = float(positions[x])
+                title = f"{song_place(begin)}–{song_place(begin + (y - x) / METER_HZ)}"
+            clips.append(
+                Clip(start_s=start_s + x / METER_HZ, end_s=start_s + y / METER_HZ, title=title)
+            )
+    return clips
 
 
 def severity_of(said: str) -> Severity:

@@ -41,7 +41,7 @@ from adamus.session_format import (
 )
 from adamus.song_analysis import Analysis
 from adamus.song_form import BAR_BEATS
-from adamus.song_library import FULL_SCALE
+from adamus.song_library import CHANNELS, FULL_SCALE
 from adamus.song_map import BREAK_S
 from tests.support import bar_songs
 from tests.support.bar_songs import ONE_RIFF, played_straight
@@ -718,10 +718,9 @@ def test_at_rest_a_song_plays_its_bed_alone_whichever_stems_carry_it_and_without
 def test_each_stem_is_measured_as_it_played_slice_by_slice_in_the_order_of_the_song():
     music = mixer()
     play(music, 2.0, [(0.2, c.FOCUS)])
-    measured, _ = music.measured()
-    rows = measured.reshape(-1, len(STEMS), len(METER))
-    taken_again, _ = music.measured()
-    assert len(rows) == 2.0 * METER_HZ and len(taken_again) == 0  # taken once
+    rows = music.measured().rows.reshape(-1, len(STEMS), len(METER))
+    taken_again = music.measured()
+    assert len(rows) == 2.0 * METER_HZ and all(len(none) == 0 for none in taken_again)  # once
     drums = rows[:, STEMS.index("drums")]
     assert np.all(drums[:50, :2] == 0) and drums[-1, 2] == 1.0  # silent at rest, then in
     assert drums[-1, 1] == pytest.approx(LEVEL / FULL_SCALE)
@@ -736,7 +735,36 @@ def test_the_meter_has_its_rows_a_second_whatever_the_rate_of_the_output():
     song = analysis()
     music = Mixer(stems, rate, song, Unaffected(rate, 1.0, 1.0), played_straight(song))
     music.render(3 * rate)
-    assert [len(measured) for measured in music.measured()] == [3 * METER_HZ] * 2
+    rows, at_rest, positions, sounds = music.measured()
+    assert [len(rows), len(at_rest), len(positions)] == [3 * METER_HZ] * 3
+    assert len(sounds) == 3 * rate  # every frame, as the recording has
+
+
+def test_each_stem_sounds_as_it_played_and_together_they_are_the_music_before_its_effects():
+    """In focus from 0.2 s and back at rest at 4.1, through a jump: the drums come in and go,
+    the rest play on."""
+    quiet = LEVEL // 4  # never cut at full scale
+    music = mixer(level=quiet)
+    heard = play(music, END_S - START_S + 2.0, [(0.2, c.FOCUS), (4.1, c.REST)])
+    sounds = music.measured().sounds
+    assert sounds.shape == (len(heard), len(STEMS), CHANNELS)
+    np.testing.assert_allclose(sounds.sum(axis=1)[:, 0], heard, atol=1e-6)
+    drums = sounds[:, STEMS.index("drums"), 0]
+    assert np.all(drums[: frame(0.5)] == 0) and drums[frame(2.0)] == pytest.approx(
+        quiet / FULL_SCALE
+    )
+
+
+def test_each_row_of_the_meter_says_where_in_the_song_it_began_on_and_after_a_jump():
+    """The map begins it at bar 5, at 11 s of the song, and takes it back there after the last
+    beat: once, the row after that does not follow on from the one before."""
+    music = mixer(start=5)
+    play(music, END_S - 11.0 + 1.0)
+    positions = music.measured().song_positions.astype(float)
+    assert positions[0] == 11.0
+    jumped = np.flatnonzero(np.abs(np.diff(positions) - 1 / METER_HZ) > 1e-4) + 1
+    assert jumped.tolist() == [round((END_S - 11.0) * METER_HZ)]
+    assert 11.0 <= positions[jumped[0]] < 11.0 + 1 / METER_HZ  # on from where it landed
 
 
 def test_the_music_is_the_same_whatever_blocks_it_is_rendered_in():
@@ -766,8 +794,7 @@ def through(states, seconds):
     ``seconds``."""
     music = mixer()
     play(music, seconds, states)
-    _, measured = music.measured()
-    return measured
+    return music.measured().at_rest
 
 
 def row(seconds: float) -> int:

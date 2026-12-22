@@ -2,11 +2,13 @@
 one small JSON document."""
 
 import json
+import shutil
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import pytest
+import soundfile as sf
 import yaml
 
 from adamus import constants as c
@@ -130,6 +132,7 @@ def test_the_part_and_where_it_lies_in_each_file(data, played, tracks):
         "eeg_csv_lines": [first + 2, last + 2],
         "log_time": [log_time(float(stamps[first])), log_time(float(stamps[25 * FS]))],
         "audio_wav_s": [round(START_S - audio.start_s, 3), round(END_S - audio.start_s, 3)],
+        "stem_sounds": [f"stem_sounds/{n}.flac" for n in ("drums", "bass", "vocals", "other")],
         "ticks_k": [steps[0], steps[-1]],
     }  # fmt: skip
 
@@ -202,6 +205,20 @@ def test_the_seconds_of_audio_wav_are_of_the_music_only(played, tracks):
     assert inside == [1.0, 3.0]  # counted from where the music began
     first = part_of(played.directory, tracks, start - 1, start + 0.5)["part"]["audio_wav_s"]
     assert first == [0.0, 0.5]  # its first half second
+
+
+def test_the_sound_of_the_stems_marked_lies_in_their_files_as_far_as_they_were_recorded(
+    copied, tracks
+):
+    """The sound of each stem is as long as audio.wav, at its seconds."""
+    marked = ["signal-AF7", "stem-bass", "stem-drums", "music"]
+    sounds = part_of(copied, tracks, marked=marked)["part"]["stem_sounds"]
+    assert sounds == ["stem_sounds/drums.flac", "stem_sounds/bass.flac"]  # as the timeline shows
+    for sound in sounds:
+        assert sf.info(str(copied / sound)).duration == sf.info(str(copied / c.FILE_AUDIO)).duration
+    assert part_of(copied, tracks, marked=["signal-AF7"])["part"]["stem_sounds"] == []
+    shutil.rmtree(copied / "stem_sounds")  # a session from before they were recorded
+    assert part_of(copied, tracks, marked=marked)["part"]["stem_sounds"] == []
 
 
 def test_a_part_that_only_touches_the_music_has_none_of_it(played, tracks):

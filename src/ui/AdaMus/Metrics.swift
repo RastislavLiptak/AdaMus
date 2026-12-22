@@ -88,8 +88,8 @@ enum Metrics {
     static let tile: CGFloat = 512  // of the lanes, drawn at once
     static let column: CGFloat = 1  // of an envelope: a point of the screen
     static let gap: CGFloat = 1.5  // columns apart that break an envelope
-    static let bandTitleInset: CGFloat = 4  // of the title of a span, from its edges
-    static let strip: CGFloat = 14  // the spans of time along the top of a curve
+    static let bandTitleInset: CGFloat = 4  // of the title of a span or a clip, from its edges
+    static let strip: CGFloat = 14  // along the top of a curve or a clip, its spans or titles in
     static let curveLine: CGFloat = 1.5
     static let clipInset: CGFloat = 2  // of a clip of a sound, from the edges of its lane
     static let clipCorner: CGFloat = 4

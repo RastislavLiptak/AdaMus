@@ -13,7 +13,14 @@ from adamus.errors import AdamusError
 from adamus.realtime.eeg_source import electrodes_of_headset
 from adamus.realtime.rest_effects import direct_in
 from adamus.realtime.song_mixer import Decision
-from adamus.session_format import METER_HZ, MUSIC_STARTS, START, SWITCH
+from adamus.session_format import (
+    METER_HZ,
+    MUSIC_STARTS,
+    SOUND_FORMAT,
+    START,
+    SWITCH,
+    MusicFiles,
+)
 from adamus.song_analysis import rest_of
 from adamus.stems import gain_of
 from tests.support import stand_in_songs
@@ -25,8 +32,9 @@ MAKEUP = 1.25  # how much its bed is raised at rest
 BASS = 1.1  # and how much the bass of that bed
 NUDGE_S = 1e-6  # every reading of the stand-in clock moves it on by this much
 CHUNK = 64  # samples a poll of a stand-in source delivers at most
-MUSIC_RATE = 8000  # Hz of the silence the stand-in music records
+MUSIC_RATE = 8000  # Hz of what the stand-in music records
 TONE = 0.25  # the peak of each stem of the stand-in music at a gain of 1
+PITCH_HZ = 440  # of the tone of each stem of the stand-in music
 
 
 TV, SPEAKERS = "TV", "MacBook Pro Speakers"  # the audio outputs of the stand-in Mac
@@ -127,9 +135,9 @@ class StandInMusic:
     """Stands in for the song player: notes the state it is told at every step and plays
     nothing. It switches as soon as it is told another state, where the player waits for the
     end of a beat. Prepared, it copies the song in the folder ``song`` into the session, as the
-    player does, or places the stand-in song there; stopped, it records silence as long as it
-    played, as the player records what it played, and its stems as a tone each, as loud as the
-    gain of the state it followed then."""
+    player does, or places the stand-in song there; stopped, it records what it played as long as
+    it played, as the player does: its stems as a tone each, as loud as the gain of the state it
+    followed then, measured and as each sounded, and the music all of them together."""
 
     def __init__(
         self, clock: StandInClock, fail_after_steps: int | None = None,
@@ -138,9 +146,7 @@ class StandInMusic:
         self.output = SPEAKERS
         self.song = song
         self.states: list[str] = []  # what it was told, step by step
-        self.recording: Path | None = None
-        self.stems: Path | None = None
-        self.rest_effects: Path | None = None
+        self.files: MusicFiles | None = None  # it records into, once started
         self.started = self.stopped = 0
         self.problem_said: str | None = None  # as the test sets it
         self.dropouts = 0
@@ -173,9 +179,9 @@ class StandInMusic:
     def bass(self) -> float:
         return BASS
 
-    def start(self, recording: Path, stems: Path, rest_effects: Path) -> float:
+    def start(self, files: MusicFiles) -> float:
         self.started += 1
-        self.recording, self.stems, self.rest_effects = recording, stems, rest_effects
+        self.files = files
         self._began = self._clock.now()
         self._went_on = self._clock.monotonic()
         self._made.append(Decision(START, MUSIC_STARTS, 0.0))
@@ -203,21 +209,37 @@ class StandInMusic:
 
     def stop(self) -> None:
         self.stopped += 1
-        if self.recording is not None and self.stopped == 1:
+        if self.files is not None and self.stopped == 1:
             played = round((self._clock.monotonic() - self._went_on) * MUSIC_RATE)
-            soundfile.write(self.recording, np.zeros((played, 2)), MUSIC_RATE, subtype="PCM_16")
-            self._write_stems(played / MUSIC_RATE)
+            self._write_music(self.files, played)
 
-    def _write_stems(self, seconds: float) -> None:
-        assert self.stems is not None and self.rest_effects is not None, "stopped after it started"
-        rows, at_rest = [], []
-        for row in range(round(seconds * METER_HZ)):
+    def _write_music(self, files: MusicFiles, frames: int) -> None:
+        rows, at_rest, gains = [], [], []
+        for row in range(round(frames / MUSIC_RATE * METER_HZ)):
             state = [s for at, s in self._switched if at <= row / METER_HZ][-1]
-            gains = [gain_of(name, state, rest_of_song()) for name in STEMS]  # the stand-in song's
-            rows.append([value for gain in gains for value in (-TONE * gain, TONE * gain, gain)])
+            gains.append([gain_of(name, state, rest_of_song()) for name in STEMS])  # the stand-in's
+            rows.append(
+                [value for gain in gains[-1] for value in (-TONE * gain, TONE * gain, gain)]
+            )
             at_rest.append(1.0 - direct_in(state))
-        np.array(rows, dtype=np.float32).tofile(self.stems)
-        np.array(at_rest, dtype=np.float32).tofile(self.rest_effects)
+        np.array(rows, dtype=np.float32).tofile(files.stems)
+        np.array(at_rest, dtype=np.float32).tofile(files.rest_effects)
+        # where in its song it was: on from its start
+        (np.arange(len(rows)) / METER_HZ).astype(np.float32).tofile(files.song_positions)
+        # each stem as its tone, as loud as its gain in the row each frame lies in, silent past
+        # the last row; the music all of them together, as the mixer adds them up
+        files.stem_sounds.mkdir()
+        music = np.zeros((frames, 2))
+        seconds = np.arange(frames) / MUSIC_RATE
+        rows_of = (seconds * METER_HZ).astype(int)
+        loud = np.array([*gains, [0.0] * len(STEMS)])[np.minimum(rows_of, len(gains))]
+        for index, name in enumerate(STEMS):
+            tone = TONE * loud[:, index] * np.sin(2 * np.pi * PITCH_HZ * seconds)
+            stereo = np.column_stack([tone, tone])
+            soundfile.write(files.stem_sound(name), stereo, MUSIC_RATE, subtype=SOUND_FORMAT)
+            music += stereo
+        music = np.clip(music, -1.0, 1.0)
+        soundfile.write(files.recording, music, MUSIC_RATE, subtype=SOUND_FORMAT)
 
 
 class StopWhen:

@@ -64,6 +64,7 @@ struct RealProgramTests {
             case .clips(let clips):  // a stem of the music: drawn, not played
                 let envelope = try await api.samples(of: clips.id, in: played.id)
                 #expect(envelope.count == 2 * clips.buckets && !clips.clips.isEmpty)
+                #expect(clips.clips.allSatisfy { $0.title != nil }, "named by where in its song each came from")
             case .curve:
                 continue
             }
@@ -105,6 +106,33 @@ struct RealProgramTests {
         let some = try await api.excerpt(of: played.id, from: 10, to: 20, tracks: ["signal-AF7", "stem-drums"])
         let part = try #require(try JSONSerialization.jsonObject(with: Data(some.text.utf8)) as? [String: Any])
         #expect((part["part"] as? [String: Any])?["tracks"] as? [String] == ["signal-AF7", "stem-drums"])
+    }
+
+    @Test func aPartSoundsAsTheTracksMarkedOnItSoundAndNothingElse() async throws {
+        let api = RealProgram.api
+        let played = try #require(try await api.sessions().first { $0.name == "morning_focus" })
+        let eeg = try Self.heard(try await api.sound(of: played.id, from: 30, to: 40, tracks: ["signal-AF7"]))
+        #expect(abs(eeg.seconds - 10) < 0.001 && eeg.peak == 0, "over the EEG only: silence as long as the part")
+        let bass = try Self.heard(try await api.sound(of: played.id, from: 30, to: 40, tracks: ["stem-bass"]))
+        #expect(abs(bass.seconds - 10) < 0.001 && bass.peak > 0.1, "its bass plays all along")
+        await #expect(throws: APIError.self) { try await api.sound(of: played.id, from: 20, to: 10) }
+    }
+
+    /// How long the sound in a WAV file lasts, and its loudest sample.
+    private static func heard(_ wav: Data) throws -> (seconds: Double, peak: Float) {
+        let url = FileManager.default.temporaryDirectory.appending(path: "AdaMus Tests \(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try wav.write(to: url)
+        let file = try AVAudioFile(forReading: url)
+        let buffer = try #require(
+            AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
+        try file.read(into: buffer)
+        let samples = try #require(buffer.floatChannelData)
+        let peak =
+            (0..<Int(buffer.format.channelCount)).flatMap { channel in
+                UnsafeBufferPointer(start: samples[channel], count: Int(buffer.frameLength)).map(abs)
+            }.max() ?? 0
+        return (Double(file.length) / file.fileFormat.sampleRate, peak)
     }
 
     @Test func aCommentOnAPartIsAddedRepliedToResolvedAndDeletedByTheProgram() async throws {
@@ -314,7 +342,7 @@ struct RealProgramTests {
         // listed under the name it was given (the stand-in computer's clock starts in 1970, so
         // which session is newest says nothing here)
         let listed = try await api.sessions()
-        #expect(listed.contains(SessionSummary(id: id, name: "Karel Jedlička 8")))
+        #expect(listed.contains(SessionSummary(id: id, name: "Karel Jedlička 8", openComments: 0)))
 
         let workspace = Workspace(api: api)
         await workspace.load()

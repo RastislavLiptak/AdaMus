@@ -1,7 +1,10 @@
-// The window once the program is ready: the sessions in a sidebar, the one chosen beside it
-// (HIG "Sidebars", "Split views"). A session is deleted from the sidebar, as a file in Finder:
-// with its context menu, Edit ▸ Delete or the Delete key, or with the toolbar's button, then
-// confirmed, as it cannot be undone (HIG "Alerts").
+// The window once the program is ready: the sessions in a sidebar, each with how many comments on
+// it are still open by the system's badge, as prominent as the system makes a count of what asks
+// to be done (BadgeProminence.increased: red, as on the button of the comments), the one chosen
+// beside it (HIG "Sidebars", "Split views"); listed again whenever the app comes to the front, as
+// Claude may have resolved comments meanwhile, by writing into their folders. A session is deleted
+// from the sidebar, as a file in Finder: with its context menu, Edit ▸ Delete or the Delete key, or
+// with the toolbar's button, then confirmed, as it cannot be undone (HIG "Alerts").
 import SwiftUI
 
 struct WorkspaceView: View {
@@ -9,6 +12,7 @@ struct WorkspaceView: View {
 
     /// The songs a new session chooses its music from.
     private let library: LibraryModel
+    @Environment(\.appearsActive) private var appearsActive
 
     init(api: APIClient, library: LibraryModel) {
         _workspace = State(initialValue: Workspace(api: api))
@@ -24,7 +28,7 @@ struct WorkspaceView: View {
         } detail: {
             if let session = workspace.session {
                 SessionView(
-                    session: session, showsInspector: $workspace.showsInspector,
+                    session: session, inspector: $workspace.inspector,
                     rename: { await workspace.rename(session.summary, to: $0) },
                     askToDelete: { workspace.askToDelete(session.summary.id) }
                 )
@@ -86,7 +90,10 @@ struct WorkspaceView: View {
         }
         .focusedSceneValue(\.workspace, workspace)
         .onDisappear { workspace.session?.stop() }  // the program has ended: no music plays on
-        .task { await workspace.load() }
+        .task { await workspace.load() }  // at once, in front or not
+        .onChange(of: appearsActive) { _, inFront in  // and again whenever it comes to the front
+            if inFront { Task { await workspace.load() } }
+        }
     }
 }
 
@@ -104,6 +111,8 @@ struct SessionList: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(session.name)
+                    .badge(workspace.openComments(of: session) ?? 0)
+                    .badgeProminence(.increased)  // what is open asks to be done
                     .tag(session.id)
             }
         }

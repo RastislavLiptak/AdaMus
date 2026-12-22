@@ -47,6 +47,7 @@ from adamus.session_format import (
     STAGE_SOURCE,
     STAGE_STREAM,
     EventFields,
+    MusicFiles,
     SessionFacts,
     Tick,
     song_place,
@@ -98,10 +99,8 @@ class Music(Protocol):
     # output, which takes a while for a long song.
     def prepare(self, song: Path) -> None: ...
 
-    # Plays the song readied, at rest at first, recorded into ``recording``, its stems measured
-    # into ``stems`` and how far it was through its effects at rest into ``rest_effects``; the
-    # time of day it began.
-    def start(self, recording: Path, stems: Path, rest_effects: Path) -> float: ...
+    # Plays the song readied, at rest at first, recorded into ``files``; the time of day it began.
+    def start(self, files: MusicFiles) -> float: ...
 
     def want(self, state: str) -> None: ...
 
@@ -252,9 +251,7 @@ class Session:
         self._streaming = True
         self._event(EVENT_STREAM_START, board_id=source.board_id, fs=self._fs)
         self._stage = STAGE_MUSIC
-        self._music_began = devices.music.start(
-            recorder.audio_wav, recorder.stems, recorder.rest_effects
-        )
+        self._music_began = devices.music.start(recorder.music)
         self._recorder.event(
             EVENT_MUSIC_START, self._music_began, self._received, rest=devices.music.rest,
             makeup=devices.music.makeup, bass=devices.music.bass, effects=list(EFFECTS),

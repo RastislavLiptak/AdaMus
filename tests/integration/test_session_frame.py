@@ -90,7 +90,8 @@ class TestSessionFrame:
         assert all(set(event) <= set(Event.__annotations__) for event in short.events)
 
     def test_the_music_starts_at_rest_into_the_recording_of_the_session_and_stops_once(self, short):
-        assert short.music.recording == short.directory / c.FILE_AUDIO
+        assert short.music.files is not None
+        assert short.music.files.recording == short.directory / c.FILE_AUDIO
         assert (short.music.started, short.music.stopped) == (1, 1)
         (began,) = short.events_of("MUSIC_START")
         at_rest = (began["rest"], began["makeup"], began["bass"])
@@ -171,7 +172,7 @@ class TestSessionFrame:
         assert {path.name for path in short.directory.iterdir()} == {
             "config.yaml", "focus_model.json", "meta.json", "raw.csv", "filtered.f32",
             "ticks.jsonl", "events.jsonl", "adamus.log", "song", "audio.wav",
-            "stems.f32", "rest_effects.f32",
+            "stems.f32", "rest_effects.f32", "song_positions.f32", "stem_sounds",
         }  # fmt: skip
         assert short.directory.name.endswith("_S01")
 
@@ -218,7 +219,8 @@ class TestSessionFrame:
             tmp_path / "my data; 2026", config_with(SHORT), synthetic_matrix(SHORT)
         )
         assert session.result.reason == REASON_END_OF_STREAM
-        assert session.music.recording == session.directory / c.FILE_AUDIO
+        assert session.music.files is not None
+        assert session.music.files.recording == session.directory / c.FILE_AUDIO
 
     def test_a_stop_requested_while_the_session_was_starting_ends_it_after_the_start(
         self, tmp_path

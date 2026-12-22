@@ -1,14 +1,14 @@
 // A part of a session, marked on its timeline with a drag (Shift: over every track; Option: over
-// the tracks it crosses): first its sound, if it is over the music, played apart from the
-// timeline, only the part, by the system's controls on a row of the form (a play button and a
-// slider across it), which stops the timeline's playing; then its tracks, by their titles, drawn
-// in detail below once the disclosure button beside them shows them (HIG "Disclosure controls":
-// details until they are relevant; the button near what it shows); then where it lies, and its
-// reference: where its data lies in the files of the session, copied as one JSON document to be
-// read elsewhere (by Claude, say), not shown, as it is not for reading here; and a comment written
-// on it, at once: its field has the focus, and Return begins a new line in it. It is added by its
-// button, as a reply is in the comments. The sheet is as high as what it shows, and the system
-// resizes it.
+// the tracks it crosses): first its sound, what the tracks marked sound like and nothing else
+// (PartPlayer), played apart from the timeline, only the part, by the system's controls on a row of
+// the form (a play button and a slider across it), which stops the timeline's playing; then its
+// tracks, by their titles, drawn in detail below once the disclosure button beside them shows them
+// (HIG "Disclosure controls": details until they are relevant; the button near what it shows); then
+// where it lies, and its reference: where its data lies in the files of the session, copied as one
+// JSON document to be read elsewhere (by Claude, say), not shown, as it is not for reading here;
+// and a comment written on it, at once: its field has the focus, and Return begins a new line in
+// it. It is added by its button, as a reply is in the comments. The sheet is as high as what it
+// shows, and the system resizes it.
 import SwiftUI
 
 struct MarkedPartSheet: View {
@@ -17,6 +17,8 @@ struct MarkedPartSheet: View {
     let timeline: TimelineModel
     /// Where the data of the part lies, as the program writes it.
     let read: () async throws -> String
+    /// What the part sounds like, as the program makes it.
+    let sound: () async throws -> Data
     /// Adds a comment on the part; throws why it could not be.
     let comment: (String) async throws -> Void
     @Environment(\.dismiss) private var dismiss
@@ -74,9 +76,9 @@ struct MarkedPartSheet: View {
         .onAppear { isWriting = true }
         .task {
             timeline.pause()  // one sound at a time: the part's
-            let player = PartPlayer(part: part, audio: timeline.audio, url: timeline.soundURL)
+            let player = PartPlayer(part: part, within: timeline.timeline.startS, timeline.timeline.endS)
             self.player = player
-            await player?.load()
+            await player.load(sound)
         }
         .onDisappear { player?.stop() }
         .toolbar {

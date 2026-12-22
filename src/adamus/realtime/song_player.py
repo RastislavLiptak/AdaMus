@@ -4,10 +4,11 @@ may change the song, or delete it, while it plays and later.
 
 The output asks for audio in its own thread (sounddevice's callback): the mixer renders it there,
 and a thread of the player writes the same audio into the session's recording, how each stem played
-into its meter and how far the music was through its effects at rest into their own, so that the
-output never waits for the disk. A failure in the output's thread is kept and told by ``problem``,
-and so is an output that has gone from the Mac, as Core Audio tells it. Each block the output had to
-play before it was ready (a dropout) is counted.
+into its meter, how far the music was through its effects at rest, where in its song it was and
+the sound of each stem into their own (session_format.MusicFiles), so that the output never waits
+for the disk. A failure in the output's thread is kept and told by ``problem``, and so is an
+output that has gone from the Mac, as Core Audio tells it. Each block the output had to play before
+it was ready (a dropout) is counted.
 """
 
 import contextlib
@@ -24,13 +25,13 @@ import soundfile
 
 from adamus.errors import AdamusError
 from adamus.realtime.rest_effects import RestEffects, makeup_gains, melody_at_rest
-from adamus.realtime.song_mixer import Decision, Mixer
+from adamus.realtime.song_mixer import Decision, Measured, Mixer
+from adamus.session_format import SOUND_FORMAT, MusicFiles
 from adamus.song_analysis import Analysis, rest_of
 from adamus.song_library import CHANNELS, FULL_SCALE, Library, analysis_in, stems_in
 from adamus.song_map import SongMap, map_of
 from adamus.stems import VOICE
 
-RECORDING_FORMAT = "PCM_16"
 # The output's buffer. Its own lowest (28 ms here) would leave a 10 ms turn for each block, and
 # the session's own work may hold Python longer than that; a switch waits for a beat anyway.
 LATENCY_S = 0.1
@@ -65,11 +66,8 @@ class SongPlayer:
         self.makeup = 1.0  # how much the bed of the song is raised at rest, once prepared
         self.bass = 1.0  # and how much the bass of that bed is raised
         self._stream: sounddevice.OutputStream | None = None
-        # what was played, how each stem played and how far the music was through its effects
-        # at rest, block by block; None ends the recording
-        self._recording: queue.SimpleQueue[tuple[np.ndarray, np.ndarray, np.ndarray] | None] = (
-            queue.SimpleQueue()
-        )
+        # what was played and what the mixer measured, block by block; None ends the recording
+        self._recording: queue.SimpleQueue[tuple[np.ndarray, Measured] | None] = queue.SimpleQueue()
         self._writer: threading.Thread | None = None
         self._failure: str | None = None  # of the output's thread
         self.dropouts = 0  # blocks the output wanted before they were ready
@@ -94,21 +92,30 @@ class SongPlayer:
         assert self._mixer is not None, "prepared"
         return self._mixer.rest
 
-    def start(self, recording: Path, stems: Path, rest_effects: Path) -> float:
-        """Begin the song prepared at rest, recorded into ``recording``, its stems measured into
-        ``stems`` and how far it was through its effects at rest into ``rest_effects``; when the
-        first frame was handed to the output (time of day)."""
+    def start(self, files: MusicFiles) -> float:
+        """Begin the song prepared at rest, recorded into ``files``; when the first frame was
+        handed to the output (time of day)."""
         assert self._mixer is not None, "prepared"
         index, rate = self._index, self._rate
+        files.stem_sounds.mkdir()
         with contextlib.ExitStack() as opened:  # all closed if one cannot be opened
-            files = (
-                opened.enter_context(soundfile.SoundFile(recording, "w", rate, CHANNELS,
-                                                         RECORDING_FORMAT)),
-                opened.enter_context(stems.open("wb")),
-                opened.enter_context(rest_effects.open("wb")),
-            )  # fmt: skip
-            opened.pop_all()  # the writer closes them
-        self._writer = threading.Thread(target=self._write, args=files, name="music-recording")
+            sound = opened.enter_context(
+                soundfile.SoundFile(files.recording, "w", rate, CHANNELS, SOUND_FORMAT)
+            )
+            meters = [
+                opened.enter_context(path.open("wb"))
+                for path in (files.stems, files.rest_effects, files.song_positions)
+            ]
+            stem_sounds = [
+                opened.enter_context(
+                    soundfile.SoundFile(files.stem_sound(name), "w", rate, CHANNELS, SOUND_FORMAT)
+                )
+                for name in self._mixer.stems
+            ]
+            written = opened.pop_all()  # the writer closes them
+        self._writer = threading.Thread(
+            target=self._write, args=(written, sound, *meters, stem_sounds), name="music-recording"
+        )
         self._writer.start()
         self._stream = sounddevice.OutputStream(
             samplerate=rate, device=index, channels=CHANNELS, dtype="float32", latency=LATENCY_S,
@@ -166,22 +173,30 @@ class SongPlayer:
             raise sounddevice.CallbackAbort from failure
         out[:] = block
         if self._failure is None:  # nothing writes it any more once the recording failed
-            self._recording.put((block, *self._mixer.measured()))
+            self._recording.put((block, self._mixer.measured()))
 
-    def _write(self, sound: soundfile.SoundFile, meter: BinaryIO, rest_effects: BinaryIO) -> None:
+    def _write(
+        self, written: contextlib.ExitStack, sound: soundfile.SoundFile, stems: BinaryIO,
+        rest_effects: BinaryIO, positions: BinaryIO, stem_sounds: list[soundfile.SoundFile],
+    ) -> None:  # fmt: skip
         """The player's thread: what the output was given, into the recording, how each stem
-        played, into its meter, and how far the music was through its effects at rest, into
-        their own, until the end. A recording that cannot be written (a full disk) is kept as
-        the failure, which ends the session: the music is not recorded."""
+        played, into its meter, how far the music was through its effects at rest, where in its
+        song it was and how each stem sounded, into their own, until the end; then all of them,
+        ``written``, closed. A recording that cannot be written (a full disk) is kept as the
+        failure, which ends the session: the music is not recorded."""
         try:
-            with sound, meter, rest_effects:
+            with written:
                 while True:  # until stop() sends None
                     played = self._recording.get()
                     if played is None:
                         return
-                    sound.write(played[0])
-                    meter.write(played[1].tobytes())
-                    rest_effects.write(played[2].tobytes())
+                    block, measured = played
+                    sound.write(block)
+                    stems.write(measured.rows.tobytes())
+                    rest_effects.write(measured.at_rest.tobytes())
+                    positions.write(measured.song_positions.tobytes())
+                    for index, stem_sound in enumerate(stem_sounds):  # within full scale, as
+                        stem_sound.write(measured.sounds[:, index])  # no stem is raised (gain_of)
         except Exception as failure:  # noqa: BLE001 - kept for the session, which ends then
             self._failure = f"The music could not be recorded: {type(failure).__name__}: {failure}"
 

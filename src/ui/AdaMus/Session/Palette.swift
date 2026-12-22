@@ -10,6 +10,7 @@ enum Palette {
     static let clip = 0.2  // of a clip of a sound, behind its envelope
     static let area = 0.45  // between a line and its reference
     static let strip = 0.6  // of the spans of time along the top of a lane
+    static let title = 0.5  // of the colour of text in a title in a clip's colour: 7:1 on the clip
     static let reference = StrokeStyle(lineWidth: Metrics.referenceLine, dash: Metrics.referenceDash)
 
     /// The skin of the head the electrodes are drawn on: a light grey on light, a dark one on
@@ -24,6 +25,10 @@ enum Palette {
 }
 
 extension Colour {
+    /// Of text in this colour, as on a clip of it: the colour deepened toward the colour of
+    /// text, on light darker and on dark lighter, so that it reads as well as small text must.
+    var titleColor: Color { color.mix(with: Color(nsColor: .textColor), by: Palette.title) }
+
     var color: Color {
         switch self {
         case .orange: .orange
