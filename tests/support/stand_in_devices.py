@@ -1,6 +1,7 @@
 """Stand-ins for what a session talks to: EEG source, music, clock, stop request."""
 
 import shutil
+from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 
@@ -27,10 +28,12 @@ from adamus.stems import gain_of
 from tests.support import stand_in_songs
 from tests.support.stand_in_songs import ARTIST, SONG, place_song
 from tests.support.synthetic_songs import STEMS
+from tests.support.waiting import wait_until
 
 MUSE_2 = 38  # BrainFlow board id
 MAKEUP = MakeupGains(makeup=1.25, low_end=1.1, bass=0.9)  # how much its bed is raised at rest
 NUDGE_S = 1e-6  # every reading of the stand-in clock moves it on by this much
+HELD_S = 60  # of real time: the longest a test holds the readying of a song
 CHUNK = 64  # samples a poll of a stand-in source delivers at most
 MUSIC_RATE = 8000  # Hz of what the stand-in music records
 TONE = 0.25  # the peak of each stem of the stand-in music at a gain of 1
@@ -142,6 +145,7 @@ class StandInMusic:
     def __init__(
         self, clock: StandInClock, fail_after_steps: int | None = None,
         fail_to_prepare: str = "", song: Path | None = None,
+        held: Callable[[], bool] = lambda: False,
     ) -> None:  # fmt: skip
         self.output = SPEAKERS
         self.song = song
@@ -155,11 +159,13 @@ class StandInMusic:
         self._went_on = 0.0  # monotonic: the player counts what it played, not the time of day
         self._fail_after_steps = fail_after_steps
         self._fail_to_prepare = fail_to_prepare
+        self._held = held  # whether readying the song goes on, as that of a long one does
         self._made: list[Decision] = []
         self._switched: list[tuple[float, str]] = []  # (s of output, state) as it followed
         self._playing = MUSIC_STARTS
 
     def prepare(self, song: Path) -> None:
+        wait_until(lambda: not self._held(), "the song was never let go", HELD_S)
         if self._fail_to_prepare:
             raise AdamusError(self._fail_to_prepare)
         if self.song is None:

@@ -384,7 +384,7 @@ Phase = Literal["idle", "starting", "running", "finishing"]
 
 class RunState(BaseModel):
     run: int  # how many sessions have been asked for so far
-    phase: Phase
+    phase: Phase  # running once its music plays
     session_id: str | None  # the folder of the session of this run, once it has one
     problem: str | None  # why the session of this run could not start, or ended in an error
 

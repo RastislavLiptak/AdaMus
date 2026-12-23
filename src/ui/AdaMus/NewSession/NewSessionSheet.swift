@@ -2,8 +2,9 @@
 // needs it (the source with its recording, the audio output, the source of its music, the name),
 // then the session as it runs, with a button that stops it. The music source, a song, is chosen
 // in the window of the song library, which Choose… opens beside the sheet (HIG "Sheets": other
-// windows of the app can be used while one is open). Once the session has ended and been
-// analysed, the sheet closes on its overview.
+// windows of the app can be used while one is open). Start takes seconds (the song is readied, the
+// headset opened): the form stays meanwhile, its button saying so, and the session is shown to run
+// once its music plays. Once it has ended and been analysed, the sheet closes on its overview.
 import SwiftUI
 
 struct NewSessionSheet: View {
@@ -24,15 +25,11 @@ struct NewSessionSheet: View {
     }
 
     var body: some View {
-        Group {
-            if let run {
+        ZStack {  // one view whatever it shows, so that its tasks go on as the session begins to run
+            if let run, run.played {
                 RunningView(run: run, name: model.name)
-                    .task {
-                        await run.follow()
-                        if !Task.isCancelled { finish(run) }  // not when the window has gone
-                    }
             } else {
-                SessionFormView(model: model) {
+                SessionFormView(model: model, run: run) {
                     model.askLibraryForSong()
                     openWindow(id: LibraryWindow.id)
                 } started: { started in
@@ -43,6 +40,11 @@ struct NewSessionSheet: View {
         .frame(width: Metrics.sheetWidth)
         .interactiveDismissDisabled(run != nil)
         .task { await model.open() }
+        .task(id: run?.run) {
+            guard let run else { return }
+            await run.follow()
+            if !Task.isCancelled { finish(run) }  // not when the window has gone
+        }
         .onDisappear { model.library.choose = nil }  // the library chooses for this form no more
         .alert(
             model.runEnded ? "The Session Did Not Finish" : "The Session Could Not Start",
@@ -61,17 +63,23 @@ struct NewSessionSheet: View {
             dismiss()
         case .failed(let why):
             self.run = nil  // back to the form, which says what went wrong
-            model.reportRun(problem: why, started: run.state.sessionId != nil)
+            model.reportRun(problem: why, started: run.played)
             failed()
+        case .cancelled:
+            dismiss()
         }
     }
 }
 
 struct SessionFormView: View {
     @Bindable var model: NewSessionModel
+    /// The session asked for, while it starts.
+    let run: RunModel?
     /// Opens the song library, where the music source is chosen.
     let chooseSong: () -> Void
     let started: (RunState) -> Void
+
+    private var starting: Bool { model.starting || run != nil }
 
     var body: some View {
         Form {
@@ -105,18 +113,31 @@ struct SessionFormView: View {
             }
         }
         .formStyle(.grouped)
+        .disabled(starting)  // what is starting is what was chosen
         .navigationTitle("New Session")
         // what the program says of the choice; a later choice cancels the look at an earlier one
         .task(id: [model.source?.id, model.recording]) { await model.checkChoice() }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel", role: .cancel) { dismiss() }
+                Button("Cancel", role: .cancel) {
+                    if let run { Task { await run.stop() } } else { dismiss() }
+                }
+                .disabled(model.starting || run?.stopping == true)
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Start") {
+                Button {
                     Task { if let state = await model.start() { started(state) } }
+                } label: {
+                    if starting {  // HIG "Buttons": a button whose action takes a while says so itself
+                        HStack(spacing: Metrics.Spacing.symbol) {
+                            ProgressView().controlSize(.small).accessibilityHidden(true)  // its text says it
+                            Text("Starting…")
+                        }
+                    } else {
+                        Text("Start")
+                    }
                 }
-                .disabled(!model.canStart)
+                .disabled(starting || !model.canStart)
             }
         }
     }
@@ -236,8 +257,7 @@ struct RunningView: View {
 
     private var title: String {
         switch run.state.phase {
-        case .starting, .idle: "Starting the Session…"
-        case .running: run.stopping ? "Stopping the Session…" : "Session Is Running"
+        case .starting, .running, .idle: run.stopping ? "Stopping the Session…" : "Session Is Running"
         case .finishing: "Analysing the Session…"
         }
     }

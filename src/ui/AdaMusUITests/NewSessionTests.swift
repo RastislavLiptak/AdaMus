@@ -2,8 +2,8 @@
 // from the sidebar and the menu; a session with the headset, its song chosen in the library and its
 // audio output among those looked for again, run until it is stopped, whose overview plays the song
 // it kept; one from a recording, which cannot start while its output is unplugged, and runs once it
-// is back; one whose music fails, which does not finish; then a deletion, asked first wherever it is
-// asked for.
+// is back; one cancelled while it starts, which leaves nothing; one whose music fails, which does not
+// start; then a deletion, asked first wherever it is asked for.
 import XCTest
 
 final class NewSessionTests: WindowTests {
@@ -11,10 +11,11 @@ final class NewSessionTests: WindowTests {
         let sheet = theFormOpensFromTheSidebarAndTheMenu()
         theSongIsChosenInTheLibrary(in: sheet)
         try theOutputChosenStaysAsTheOutputsAreLookedForAgain(in: sheet)
-        aSessionWithTheHeadsetRunsUntilItIsStopped(in: sheet)
+        try aSessionWithTheHeadsetRunsUntilItIsStopped(in: sheet)
         try itsOverviewPlaysTheSongItKept()
         try aSessionFromARecordingStartsOnceItsOutputIsBack()
-        try aSessionWhoseMusicFailsDoesNotFinishAndKeepsWhatItRecorded()
+        try aSessionCancelledWhileItStartsLeavesNothing()
+        try aSessionWhoseMusicFailsDoesNotStartAndKeepsWhatItRecorded()
         aDeletionIsAskedFirstWhereverItIsAskedFor("No Music")
     }
 
@@ -79,9 +80,10 @@ final class NewSessionTests: WindowTests {
         XCTAssertEqual(output.value as? String, "TV", "the one chosen stays")
     }
 
-    /// A name no folder can have is said, and cannot start; the session runs until it is stopped,
-    /// which Escape does not do, and the sheet closes on it, chosen.
-    private func aSessionWithTheHeadsetRunsUntilItIsStopped(in sheet: XCUIElement) {
+    /// A name no folder can have is said, and cannot start; while the session starts, the form
+    /// stays and says so, and the session is shown to run only once its music plays; it runs until
+    /// it is stopped, which Escape does not do, and the sheet closes on it, chosen.
+    private func aSessionWithTheHeadsetRunsUntilItIsStopped(in sheet: XCUIElement) throws {
         let name = sheet.textFields["Name"]
         name.click()
         name.typeText("Headset/")
@@ -89,7 +91,12 @@ final class NewSessionTests: WindowTests {
         XCTAssertFalse(sheet.buttons["Start"].isEnabled)
         name.typeKey(.delete, modifierFlags: [])
         XCTAssertTrue(sheet.buttons["Start"].isEnabled, "“Headset” keeps the rule")
+        try tell(["music_held": true])
         sheet.buttons["Start"].click()
+        XCTAssertTrue(sheet.buttons["Starting…"].appears(), "its button says so")
+        XCTAssertFalse(name.isEnabled, "the form stays, as it was chosen")
+        XCTAssertFalse(text("Session Is Running", in: sheet).exists, "nothing is heard yet")
+        try tell(["music_held": false])
         XCTAssertTrue(text("Session Is Running", in: sheet).appears())
         app.typeKey(.escape, modifierFlags: [])
         let stop = sheet.buttons["Stop"]
@@ -156,11 +163,26 @@ final class NewSessionTests: WindowTests {
         XCTAssertTrue(started.appears(), "its overview")
     }
 
+    /// Cancelled while its song is readied: the sheet closes, and nothing of it is listed.
+    private func aSessionCancelledWhileItStartsLeavesNothing() throws {
+        let sheet = newSession()
+        chooseSong(in: sheet)
+        sheet.textFields["Name"].typeText("Cancelled")
+        try tell(["music_held": true])
+        sheet.buttons["Start"].click()
+        XCTAssertTrue(sheet.buttons["Starting…"].appears())
+        sheet.buttons["Cancel"].click()
+        XCTAssertTrue(sheet.buttons["Cancel"].comes { !$0.isEnabled }, "until the program has let the song go")
+        try tell(["music_held": false])
+        XCTAssertTrue(sheet.vanishes())
+        XCTAssertFalse(sidebarRow("Cancelled").exists, "nothing was recorded")
+    }
+
     /// With the headset switched off and looked for again, the form takes the first dataset in its
     /// place, that of the recordings of the sessions with the headset. The music fails as the
-    /// session starts: it does not finish, and the form says why; cancelled then, it makes nothing
+    /// session starts: it does not start, and the form says why; cancelled then, it makes nothing
     /// more, and what the session recorded is listed, its overview saying what went wrong.
-    private func aSessionWhoseMusicFailsDoesNotFinishAndKeepsWhatItRecorded() throws {
+    private func aSessionWhoseMusicFailsDoesNotStartAndKeepsWhatItRecorded() throws {
         let sheet = newSession()
         let source = sheet.popUpButtons["Source"]
         XCTAssertTrue(source.comes { $0.value as? String == "Muse 2 (headset)" }, "the headset is found")
@@ -176,7 +198,7 @@ final class NewSessionTests: WindowTests {
         try tell(["music_failure": "the speakers are gone"])
         let sessions = app.outlines.firstMatch.cells.count
         sheet.buttons["Start"].click()
-        alert("The Session Did Not Finish", says: "the speakers are gone")
+        alert("The Session Could Not Start", says: "the speakers are gone")
         XCTAssertTrue(sheet.textFields["Name"].appears(), "the form again")
         sheet.buttons["Cancel"].click()
         XCTAssertTrue(sheet.vanishes())

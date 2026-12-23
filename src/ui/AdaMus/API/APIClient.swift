@@ -14,6 +14,8 @@ struct APIClient: Sendable, Equatable {
     static let pageSize = 200
     /// How soon the program is asked again of what it is still doing.
     static let lookAgain = Duration.milliseconds(500)
+    /// How soon, where what it does next is heard at once.
+    static let lookSoon = Duration.milliseconds(100)
 
     let address: URL
     let token: String

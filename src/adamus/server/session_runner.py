@@ -4,10 +4,12 @@ A session needs the main thread, because it takes [CTRL]+[C] and kill over while
 runs. The app asks through the thread of the server: the runner takes the request
 from a queue, runs the session, stores what the headset delivered in the data folder
 and computes the metrics. A session stops when the operator asks for it, or when the
-app has gone.
+app has gone. It is said to run once its music plays: readying its song and opening the headset
+take seconds, and one stopped meanwhile leaves nothing behind.
 """
 
 import queue
+import shutil
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -130,13 +132,23 @@ class SessionRunner:
                 session.config, session.recording, session.song_id, session.output, stop
             )
             sessions = self._machine.sessions_root
-            result = run_session(session.config, session.name, devices, sessions, self._started)
+            result = run_session(
+                session.config, session.name, devices, sessions, self._started,
+                lambda: self._set("running"),
+            )  # fmt: skip
         except (AdamusError, OSError) as problem:
             # Noted in its folder when it was made, so that its dashboard says why; otherwise
             # the attempt goes with the next session, as what happened before it.
             self._activity.write(ACTION_START_FAILED, message=str(problem))
             self._activity.wait_for_the_next_session()
             self._set("idle", problem=str(problem))
+            return
+        if not result.music_played and result.problem is None:  # stopped while it was starting
+            self._activity.wait_for_the_next_session()
+            shutil.rmtree(result.directory, ignore_errors=True)  # nothing of it was heard
+            self._set("idle", session_id=None)
+            if result.interrupted:
+                raise KeyboardInterrupt
             return
         if result.problem is not None:  # it ran, but not to its end: the operator is told why
             with self._lock:
@@ -161,7 +173,7 @@ class SessionRunner:
         """What the program does for the session goes into its folder from now on."""
         self._activity.store_in(folder)
         self._activity.write(ACTION_SESSION_STARTED)
-        self._set("running", session_id=folder.name)
+        self._set("starting", session_id=folder.name)
 
     def _store_recording(self, directory: Path) -> None:
         """What the headset delivered, as a recording of the data folder."""

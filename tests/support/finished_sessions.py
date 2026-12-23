@@ -84,7 +84,7 @@ class FinishedSession:
         devices = Devices(self.source, self.music, StopWhen(self._enough_steps), self.clock)
         self._session = Session(config, name, devices, Path(root) / "sessions")
         self.directory = self._session.directory
-        self.result = self._session.run()
+        self.result = self._session.run(lambda: None)
         if recording is not None:
             self.source.close()  # as run_session does; it holds the raw file open
         self.ticks = read_jsonl(self.directory / c.FILE_TICKS)

@@ -44,7 +44,7 @@ def run_batch_session(config_path: Path, name: str, recording: Path, song: str) 
     config = load_config(config_path)
     music = SongPlayer(Library(c.LIBRARY_DIR), song, OUTPUT, lambda: [OUTPUT])
     devices = real_devices(config, recording, music, threading.Event())  # never set
-    return run_session(config, name, devices, c.SESSIONS_DIR, lambda folder: None)
+    return run_session(config, name, devices, c.SESSIONS_DIR, lambda folder: None, lambda: None)
 
 
 @pytest.fixture(scope="module")

@@ -21,6 +21,7 @@ from adamus.detection.focus_detector import load_models
 from adamus.detection.signal_processing import Steps
 from adamus.errors import AdamusError
 from adamus.realtime import session_recorder
+from adamus.realtime.session import Devices, Session
 from adamus.realtime.song_mixer import Decision
 from adamus.session_format import (
     INSTRUMENTS_CHANGE,
@@ -33,6 +34,7 @@ from adamus.session_format import (
     VOCALS_CHANGE,
     Event,
     Meta,
+    read_jsonl,
     read_music_line,
 )
 from tests.support.finished_sessions import (
@@ -57,6 +59,7 @@ from tests.support.stand_in_devices import (
     StandInClock,
     StandInMusic,
     StandInSource,
+    StopWhen,
     rest_of_song,
 )
 from tests.support.stand_in_songs import place_song
@@ -222,18 +225,39 @@ class TestSessionFrame:
         assert session.music.files is not None
         assert session.music.files.recording == session.directory / c.FILE_AUDIO
 
-    def test_a_stop_requested_while_the_session_was_starting_ends_it_after_the_start(
-        self, tmp_path
-    ):
+    def test_a_stop_requested_while_the_song_was_readied_opens_no_source(self, tmp_path):
         session = short_session(tmp_path, stop_after_steps=0)
-        assert session.result.reason == REASON_USER
-        kinds = [event["type"] for event in session.events]
-        assert kinds[:2] == ["SESSION_START", "STREAM_START"]
-        assert kinds[-3:] == ["MUSIC_START", "MUSIC_END", "SESSION_END"]  # started, then ended
-        assert set(kinds) == {
-            "SESSION_START", "STREAM_START", "MUSIC_START", "MUSIC_END", "SESSION_END",
-        }  # fmt: skip
-        assert session.ticks == [] and session.source.stopped
+        assert (session.result.reason, session.result.music_played) == (REASON_USER, False)
+        assert [event["type"] for event in session.events] == ["SESSION_START", "SESSION_END"]
+        assert session.music.started == 0
+
+    def test_a_stop_requested_while_the_source_was_opened_starts_no_music(self, tmp_path):
+        class StoppedAsItOpens(StandInSource):
+            stop_asked = False
+
+            def start(self, raw_csv):
+                super().start(raw_csv)
+                type(self).stop_asked = True
+
+        source = StoppedAsItOpens(synthetic_matrix(SHORT))
+        clock = StandInClock()
+        music = StandInMusic(clock)
+        devices = Devices(source, music, StopWhen(lambda: source.stop_asked), clock)
+        session = Session(config_with(SHORT), "S01", devices, tmp_path)
+        result = session.run(lambda: None)
+        assert (result.reason, result.music_played) == (REASON_USER, False)
+        kinds = [event["type"] for event in read_jsonl(result.directory / c.FILE_EVENTS)]
+        assert kinds == ["SESSION_START", "STREAM_START", "SESSION_END"]
+        assert source.stopped and music.started == 0
+
+    def test_that_the_music_plays_is_told_once_it_has_started(self, tmp_path):
+        told = []
+        clock = StandInClock()
+        music = StandInMusic(clock)
+        devices = Devices(StandInSource(synthetic_matrix(SHORT)), music, StopWhen(), clock)
+        session = Session(config_with(SHORT), "S01", devices, tmp_path)
+        assert session.run(lambda: told.append(music.started)).music_played
+        assert told == [1]
 
 
 class TestEndings:

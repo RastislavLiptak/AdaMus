@@ -8,7 +8,11 @@ import Observation
 final class RunModel {
     let api: APIClient
     let run: Int
-    private(set) var state: RunState
+    private(set) var state: RunState {
+        didSet { if state.run == run && state.phase == .running { played = true } }
+    }
+    /// Whether its music has played: until then the session is only starting.
+    private(set) var played: Bool
     private(set) var stopping = false
     /// What the program did not answer last, while it has not answered since.
     private(set) var problem: String?
@@ -17,6 +21,7 @@ final class RunModel {
         self.api = api
         self.run = state.run
         self.state = state
+        self.played = state.phase == .running
     }
 
     /// The run has ended: it is idle again, or another has been asked for since.
@@ -26,19 +31,22 @@ final class RunModel {
     enum Outcome: Equatable {
         case stored(String)
         case failed(String)
+        case cancelled  // stopped before its music played: nothing is left of it
     }
 
     nonisolated static let notStored = "The session ended before it was stored."
 
     var outcome: Outcome {
         if let id = state.sessionId, state.problem == nil { return .stored(id) }
+        if stopping && !played && state.problem == nil { return .cancelled }
         return .failed(state.problem ?? Self.notStored)
     }
 
-    /// Follow the run until it has ended.
+    /// Follow the run until it has ended; closely while it starts, as it is to be said to run
+    /// when its music is first heard.
     func follow() async {
         while !ended && !Task.isCancelled {
-            try? await Task.sleep(for: APIClient.lookAgain)
+            try? await Task.sleep(for: played ? APIClient.lookAgain : APIClient.lookSoon)
             await refresh()
         }
     }

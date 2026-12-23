@@ -94,7 +94,7 @@ class TestRunSession:
 
         devices = self.devices(synthetic_matrix(SHORT))
         result = session_module.run_session(
-            config_with(SHORT), "S01", devices, tmp_path / "sessions", created
+            config_with(SHORT), "S01", devices, tmp_path / "sessions", created, lambda: None
         )
         assert result.reason == REASON_END_OF_STREAM
         assert result.directory.parent == (tmp_path / "sessions").resolve()
@@ -109,7 +109,7 @@ class TestRunSession:
         first._recorder.close()
         devices = self.devices(synthetic_matrix(SHORT))
         with pytest.raises(FileExistsError):
-            session_module.run_session(*arguments, devices, tmp_path, given.append)
+            session_module.run_session(*arguments, devices, tmp_path, given.append, print)
         assert self.source.closed
         assert given == []  # there is no folder of this session
 
@@ -122,7 +122,9 @@ class TestRunSession:
         handlers = list(logging.getLogger("adamus").handlers)
         devices = self.devices(synthetic_matrix(SHORT))
         with pytest.raises(OSError, match="no space left"):
-            session_module.run_session(config_with(SHORT), "S01", devices, tmp_path, full_disk)
+            session_module.run_session(
+                config_with(SHORT), "S01", devices, tmp_path, full_disk, print
+            )
         assert logging.getLogger("adamus").handlers == handlers
         assert self.source.closed
         (folder,) = tmp_path.iterdir()

@@ -142,6 +142,7 @@ class SessionResult:
     directory: Path
     reason: str  # user, end_of_stream or error
     interrupted: bool  # ended by a signal such as [CTRL]+[C], not by the operator's request
+    music_played: bool  # not when it was stopped, or failed, while it was starting
     problem: str | None  # what failed, when it ended in an error
 
 
@@ -188,26 +189,31 @@ class Session:
 
     # --- The frame of a session ----------------------------------------------
 
-    def run(self) -> SessionResult:
+    def run(self, on_music: Callable[[], None]) -> SessionResult:
+        """Run the session to its end; ``on_music`` is called once its music plays."""
         # [CTRL]+[C] must not cut a step in half (a tick line without its
         # filtered record). Until the session ends, it only sets a flag.
         stop_signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
         previous = {number: signal.signal(number, self._on_stop_signal) for number in stop_signals}
         try:
             self._recorder.open()
-            reason = self._run_until_recorded()
+            reason = self._run_until_recorded(on_music)
             self._event(EVENT_SESSION_END, reason=reason)
             log.info("session ended: %s", reason)
         finally:
             self._recorder.close()
             for number, handler in previous.items():
                 signal.signal(number, handler)
-        return SessionResult(self.directory, reason, self._stop_signalled, self._problem)
+        played = self._music_began is not None
+        return SessionResult(self.directory, reason, self._stop_signalled, played, self._problem)
 
     def _on_stop_signal(self, _number: int, _frame: object) -> None:
         self._stop_signalled = True
 
-    def _run_until_recorded(self) -> str:
+    def _asked_to_stop(self) -> bool:
+        return self._stop_signalled or self._devices.stop.is_set()
+
+    def _run_until_recorded(self, on_music: Callable[[], None]) -> str:
         """Start, loop and finish; return the reason of the end.
 
         Whatever fails, the session still stops the music, stops
@@ -216,8 +222,7 @@ class Session:
         self._event(EVENT_SESSION_START)
         reason = REASON_ERROR
         try:
-            self._start()
-            reason = self._loop()
+            reason = self._loop() if self._start(on_music) else REASON_USER
         except Exception as problem:  # noqa: BLE001 - any failure must end the session cleanly
             self._record_error(problem)
         finishing = (
@@ -233,21 +238,26 @@ class Session:
                 self._record_error(problem)
         return REASON_ERROR if self._failed else reason
 
-    def _start(self) -> None:
+    def _start(self, on_music: Callable[[], None]) -> bool:
         """Write what the session runs on, ready the music, start the stream, then the music: it
         starts once everything else is ready, as opening a headset can take a while, and so does
         readying a long song, which is done before the stream runs. It starts at rest, and the
-        song it plays is kept as it was then."""
+        song it plays is kept as it was then. Whether the music plays: asked to stop meanwhile,
+        the session goes no further, and none is heard."""
         devices, recorder, source = self._devices, self._recorder, self._devices.source
         recorder.write_config(self._config.raw)
         recorder.write_model(self._models.raw)
         recorder.write_meta(self._meta())
         self._stage = STAGE_MUSIC
         devices.music.prepare(recorder.song)
+        if self._asked_to_stop():
+            return False
         self._stage = STAGE_SOURCE
         source.start(recorder.raw_csv)
         self._streaming = True
         self._event(EVENT_STREAM_START, board_id=source.board_id, fs=self._fs)
+        if self._asked_to_stop():
+            return False
         self._stage = STAGE_MUSIC
         self._music_began = devices.music.start(recorder.music)
         self._recorder.event(
@@ -256,6 +266,8 @@ class Session:
         )  # fmt: skip
         self._record_music()
         self._stage = STAGE_LOOP
+        on_music()
+        return True
 
     def _stop_music(self) -> None:
         """End the music and its recording, and note what it did last and how often it
@@ -308,7 +320,7 @@ class Session:
         devices, config = self._devices, self._config
         last_sample_at = devices.clock.monotonic()
         while True:  # until the operator, the stream or a failure ends the session
-            if self._stop_signalled or devices.stop.is_set():
+            if self._asked_to_stop():
                 return REASON_USER
             problem = devices.music.problem()
             if problem is not None:  # the music is heard nowhere: no use going on
@@ -446,13 +458,14 @@ def run_session(
     devices: Devices,
     sessions_root: Path,
     on_folder_created: Callable[[Path], None],
+    on_music: Callable[[], None],
 ) -> SessionResult:
     """Run one session and close its EEG source; ``on_folder_created`` is given the folder
-    of the session before the session runs."""
+    of the session before the session runs; ``on_music`` is called once its music plays."""
     try:
         session = Session(config, name, devices, sessions_root)
         on_folder_created(session.directory)
-        result = session.run()
+        result = session.run(on_music)
     finally:
         devices.source.close()
     return result

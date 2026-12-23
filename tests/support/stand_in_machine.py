@@ -70,6 +70,7 @@ class StandInMachine(Machine):
         self.headsets_on = {"Muse 2"}
         self.musics: list[StandInMusic] = []  # of the sessions, in turn
         self.music_failure = ""  # what the music says when it cannot start, if set
+        self.music_held = False  # whether readying its song goes on until let go
         # whether a song added waits after the first window of its separation, until let go
         # (stand_in_program.py)
         self.separation_held = False
@@ -129,7 +130,9 @@ class StandInMachine(Machine):
         else:
             self.sources.append(WatchedRecording(config.board, recording, clock))
         played = self.library.folder(song)  # a song the test did not place fails, as it should
-        self.musics.append(StandInMusic(clock, fail_to_prepare=self.music_failure, song=played))
+        self.musics.append(StandInMusic(
+            clock, fail_to_prepare=self.music_failure, song=played, held=lambda: self.music_held,
+        ))  # fmt: skip
         self.musics[-1].output = output
         return Devices(self.sources[-1], self.musics[-1], stop, clock)
 

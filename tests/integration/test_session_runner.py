@@ -48,8 +48,10 @@ class Run:
         )
         return self.runner.request(self.form.prepare(request))
 
-    def serve_one(self, while_running=None):
-        """Serve until the asked-for session is finished; ``while_running`` is done meanwhile."""
+    def serve_one(self, while_running=None, while_starting=None):
+        """Serve until the asked-for session is finished; ``while_running`` is done meanwhile, or
+        ``while_starting`` while its song is readied, which goes on until that is done."""
+        self.machine.music_held = while_starting is not None
         asked = self.runner.state().run
 
         def finished():
@@ -60,6 +62,11 @@ class Run:
 
         def watch():
             try:
+                if while_starting is not None:
+                    wait_until(lambda: self.runner.state().session_id is not None,
+                               "the session did not begin to start", WAIT_S)  # fmt: skip
+                    while_starting()
+                    self.machine.music_held = False
                 if while_running is not None:
                     wait_until(lambda: self.runner.state().phase == "running" and self.delivered(),
                                "the session did not start", WAIT_S)  # fmt: skip
@@ -68,6 +75,7 @@ class Run:
             except AssertionError as failure:
                 failed.append(failure)
             finally:
+                self.machine.music_held = False
                 self.app_gone.set()  # the runner ends also when the session does not
 
         threading.Thread(target=watch, daemon=True).start()
@@ -132,6 +140,49 @@ def test_a_session_with_the_headset_stops_when_asked_and_keeps_its_recording(run
     assert run.machine.sources[-1].delivered < run.machine.sources[-1]._matrix.shape[1]
 
 
+def test_a_session_is_said_to_run_only_once_its_music_plays(run, monkeypatch):
+    """Readying a song takes seconds, in which nothing is heard."""
+    seen = []
+    told = run.runner._set
+
+    def telling(phase, **changes):
+        told(phase, **changes)
+        state = run.runner.state()
+        seen.append((state.phase, run.machine.musics[-1].started))
+
+    monkeypatch.setattr(run.runner, "_set", telling)
+
+    def readying():
+        assert run.runner.state().phase == "starting"  # its folder is there already
+
+    run.ask()
+    assert run.serve_one(while_starting=readying).problem is None
+    assert seen == [("starting", 0), ("running", 1), ("finishing", 1), ("idle", 1)]
+
+
+def test_a_session_stopped_while_it_starts_plays_nothing_and_leaves_nothing(run, tmp_path):
+    run.ask()
+    state = run.serve_one(while_starting=run.runner.stop)
+    assert (state.session_id, state.problem) == (None, None)
+    assert run.machine.musics[-1].started == 0 and run.machine.sources[-1].closed
+    assert list((tmp_path / "sessions").iterdir()) == []
+    run.activity.write("PREFLIGHT")
+    assert [entry["type"] for entry in run.activity.waiting] == ["PREFLIGHT"]  # of the next one
+
+
+def test_ctrl_c_while_a_session_starts_quits(run, tmp_path, monkeypatch):
+    from adamus.realtime import session as session_module
+
+    def interrupted(self, on_music):
+        return session_module.SessionResult(self.directory, "user", True, False, None)
+
+    monkeypatch.setattr(session_module.Session, "run", interrupted)
+    run.ask()
+    with pytest.raises(KeyboardInterrupt):
+        run.runner.serve()
+    assert run.runner.state().phase == "idle" and list((tmp_path / "sessions").iterdir()) == []
+
+
 def test_a_session_that_cannot_start_leaves_its_reason_and_no_folder(run, tmp_path):
     run.machine.source_failure = "the headset went away"
     run.ask()
@@ -155,13 +206,13 @@ def test_a_session_that_fails_after_its_folder_was_made_lets_the_next_one_log_al
 ):
     real = session_runner.run_session
 
-    def fails_once_started(config, name, devices, root, on_folder_created):
+    def fails_once_started(config, name, devices, root, on_folder_created, on_music):
         if name == "first":
             folder = root / f"20260101-000000_{name}"
             folder.mkdir(parents=True)
             on_folder_created(folder)
             raise OSError("disk full")
-        return real(config, name, devices, root, on_folder_created)
+        return real(config, name, devices, root, on_folder_created, on_music)
 
     monkeypatch.setattr(session_runner, "run_session", fails_once_started)
     run.ask(name="first")
@@ -241,9 +292,9 @@ def test_ctrl_c_during_a_session_quits_after_keeping_the_recording(run, tmp_path
 
     real_run = session_module.Session.run
 
-    def interrupted(self):
-        result = real_run(self)
-        return session_module.SessionResult(result.directory, result.reason, True, None)
+    def interrupted(self, on_music):
+        result = real_run(self, on_music)
+        return session_module.SessionResult(result.directory, result.reason, True, True, None)
 
     monkeypatch.setattr(session_module.Session, "run", interrupted)
     run.ask(source="headset:Muse 2", recording=None, name="live")

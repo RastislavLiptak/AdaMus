@@ -697,6 +697,39 @@ struct RunModelTests {
         #expect(run.outcome == .stored("s") && run.problem == nil)
     }
 
+    /// A run just asked for, as the program answers it.
+    private func asked(of program: StubProgram) -> RunModel {
+        RunModel(api: program.api, state: RunState(run: 1, phase: .starting, sessionId: nil, problem: nil))
+    }
+
+    @Test func aRunHasPlayedOnceTheProgramSaysItRuns() async {
+        let program = StubProgram()
+        program.answer("GET api/run", runState(1, "starting", session: "s"))
+        program.answer("GET api/run", runState(1, "running", session: "s"))
+        program.answer("GET api/run", runState(1, "finishing", session: "s"))
+        let run = asked(of: program)
+        #expect(!run.played)
+        await run.refresh()
+        #expect(!run.played)
+        await run.refresh()
+        #expect(run.played)
+        await run.refresh()
+        #expect(run.played, "analysed, it has played all the same")
+    }
+
+    @Test func aRunStoppedBeforeItsMusicPlayedIsCancelledAndOneThatFailedMeanwhileIsNot() async {
+        for (problem, outcome) in [(nil, RunModel.Outcome.cancelled), ("No signal.", .failed("No signal."))] {
+            let program = StubProgram()
+            program.answer("POST api/run/stop", status: 204, "")
+            program.answer("GET api/run", runState(1, "idle", problem: problem))
+            let run = asked(of: program)
+            await run.stop()
+            #expect(run.stopping)
+            await run.follow()
+            #expect(run.outcome == outcome)
+        }
+    }
+
     @Test func aStopTheProgramRefusedCanBeAskedForAgain() async {
         let program = StubProgram()
         program.answer("POST api/run/stop", status: 500, #"{"detail": "Busy."}"#)
