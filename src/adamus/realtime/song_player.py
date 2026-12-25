@@ -24,7 +24,7 @@ import sounddevice
 import soundfile
 
 from adamus.errors import AdamusError
-from adamus.realtime.makeup import NO_MAKEUP, makeup_gains
+from adamus.realtime.makeup import NO_MAKEUP, makeup_gain
 from adamus.realtime.rest_effects import RestEffects, bed_at_rest
 from adamus.realtime.rest_melody import melody_at_rest
 from adamus.realtime.song_mixer import Decision, Measured, Mixer
@@ -84,7 +84,7 @@ class SongPlayer:
         stems, analysis = stems_in(song, self._rate), analysis_in(song)
         rest = rest_of(analysis)
         bed = bed_at_rest(stems, rest, self._rate)
-        self.makeup = makeup_gains(stems, rest, bed, self._rate)
+        self.makeup = makeup_gain(stems, bed, self._rate)
         song_map = song_map_of(stems, analysis, self._rate)
         effects = RestEffects(self._rate, len(stems), self.makeup)
         self._mixer = Mixer(stems, self._rate, analysis, effects, song_map)

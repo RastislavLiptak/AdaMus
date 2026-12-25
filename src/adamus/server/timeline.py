@@ -56,6 +56,7 @@ from adamus.session_format import (
     ENVELOPE_SMEARING,
     EVENT_ERROR,
     LEVELER,
+    LOW_CUT,
     METER,
     METER_HZ,
     MUSIC_STARTS,
@@ -79,7 +80,7 @@ STEM_PREFIX = "stem-"  # then the name of the stem
 SEAM_S = 0.5 / METER_HZ
 TITLES = {MUSIC: "Music", DETECTION: "Detection", CONTROL: "Music Control",
           LEVELER: "Leveler", ENVELOPE_SMEARING: "Envelope Smearing",
-          PRESENCE: "Presence Cut", OCCLUSION: "Occlusion"}  # fmt: skip
+          PRESENCE: "Presence Cut", OCCLUSION: "Occlusion", LOW_CUT: "Low Cut"}  # fmt: skip
 # the groups of the tracks, from the top: what was heard, the stems it was heard in, the effects
 # it went through at rest, the focus that steered it, the EEG the focus was found in
 MUSIC_GROUP, STEMS_GROUP, EFFECTS_GROUP = "Music", "Stems", "Effects"
@@ -93,7 +94,8 @@ CAPTIONS = {DETECTION: "chance of focus under the protocol", CONTROL: "the state
             LEVELER: "0 none, 1 fully leveled",
             ENVELOPE_SMEARING: "0 none, 1 fully smeared",
             PRESENCE: "0 none, 1 fully cut",
-            OCCLUSION: "0 unoccluded, 1 fully occluded"}  # fmt: skip
+            OCCLUSION: "0 unoccluded, 1 fully occluded",
+            LOW_CUT: "0 none, 1 fully cut"}  # fmt: skip
 SIGNAL_UNIT = "µV"
 # the colours the states are drawn in
 FOCUSED: Colour = "orange"

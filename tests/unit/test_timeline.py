@@ -35,7 +35,7 @@ from tests.support.finished_sessions import CONTEXT, FS, H, N
 from tests.support.synthetic_songs import STEMS
 
 ELECTRODES = list(c.DETECTOR_ELECTRODES)
-EFFECTS = ["leveler", "envelope_smearing", "presence", "occlusion"]  # at rest, in their order
+EFFECTS = ["leveler", "envelope_smearing", "presence", "occlusion", "low_cut"]  # at rest, in order
 MARKED = "INFO adamus: a line the test wrote"
 
 
@@ -79,6 +79,7 @@ def test_the_tracks_in_their_order_in_their_groups(tracks, played):
         ("Envelope Smearing", "0 none, 1 fully smeared"),
         ("Presence Cut", "0 none, 1 fully cut"),
         ("Occlusion", "0 unoccluded, 1 fully occluded"),
+        ("Low Cut", "0 none, 1 fully cut"),
         ("Detection", "chance of focus under the protocol"),
     ]  # fmt: skip
     assert [(e.colour, e.title) for e in tracks.timeline.legend] == [
@@ -643,8 +644,8 @@ def test_every_event_lies_at_the_samples_received_when_it_happened_as_a_console_
         assert line.text.startswith(event["type"])
     texts = [line.text for line in lines]
     assert (
-        "MUSIC_START rest=bass:0.89,other:0.89 makeup=1.25 bass=0.9 "
-        "effects=leveler,envelope_smearing,presence,occlusion"
+        "MUSIC_START rest=bass:0.89,other:0.89 makeup=1.25 "
+        "effects=leveler,envelope_smearing,presence,occlusion,low_cut"
     ) in texts
     assert "MUSIC_END dropouts=0" in texts
     block = next(line.text for line in lines if line.text.startswith("BLOCK_START"))

@@ -1,8 +1,8 @@
-"""The setting of the effects at rest the owner chose by listening (2026-12-22 and
-2026-12-24): changed only by listening again. What each of its numbers does is tested with its
+"""The setting of the effects at rest the owner chose by listening (2026-12-22 to
+2026-12-25): changed only by listening again. What each of its numbers does is tested with its
 effect."""
 
-from adamus.realtime import envelope_smearing, leveler, makeup, occlusion, presence
+from adamus.realtime import envelope_smearing, leveler, low_cut, makeup, occlusion, presence
 
 
 def test_the_leveler_is_set_as_chosen():
@@ -21,12 +21,13 @@ def test_the_envelope_smearing_is_set_as_chosen():
     assert envelope_smearing.MOST_BOOST_DB == 9.0
 
 
-def test_the_presence_cut_and_the_occlusion_are_set_as_chosen():
+def test_the_filters_are_set_as_chosen():
     assert (presence.PRESENCE_CUT_DB, presence.PRESENCE_HZ, presence.PRESENCE_Q) == (
         8.0, 2200.0, 0.7,
     )  # fmt: skip
     assert occlusion.PARTITION_HZ == 689.0
+    assert low_cut.LOW_CUT_HZ == 700.0
 
 
-def test_the_makeup_gains_are_set_as_chosen():
-    assert (makeup.STEP_BACK_DB, makeup.BASS_HZ, makeup.BASS_STEP_BACK_DB) == (2.0, 150.0, 4.0)
+def test_rest_lies_as_far_under_focus_as_chosen():
+    assert makeup.UNDER_FOCUS_DB == 13.0

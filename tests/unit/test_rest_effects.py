@@ -1,5 +1,5 @@
 """rest_effects: the music at rest through its effects, in their order, raised by its makeup
-gains, and in focus as it is; between the two it goes from the one to the other evenly; the
+gain, and in focus as it is; between the two it goes from the one to the other evenly; the
 effects hear ahead, so nothing is delayed."""
 
 import numpy as np
@@ -8,7 +8,8 @@ from adamus import constants as c
 from adamus.realtime.envelope_smearing import EnvelopeSmearing
 from adamus.realtime.filters import FilterChain
 from adamus.realtime.leveler import Leveler
-from adamus.realtime.makeup import NO_MAKEUP, PIECE, MakeupGains, makeup_gains
+from adamus.realtime.low_cut import low_cut
+from adamus.realtime.makeup import NO_MAKEUP, PIECE, makeup_gain
 from adamus.realtime.occlusion import partition
 from adamus.realtime.presence import presence_cut
 from adamus.realtime.rest_effects import (
@@ -20,11 +21,11 @@ from adamus.realtime.rest_effects import (
 from adamus.song_library import FULL_SCALE
 from tests.support.filter_sounds import RATE, as_stem, in_blocks, loudness_db, noise, tone
 
-MAKEUP = MakeupGains(3.0, 1.2)
+MAKEUP = 3.0
 
 
 def played(
-    sound: np.ndarray, gains: np.ndarray, direct: np.ndarray, makeup: MakeupGains = NO_MAKEUP
+    sound: np.ndarray, gains: np.ndarray, direct: np.ndarray, makeup: float = NO_MAKEUP
 ) -> np.ndarray:
     """The stems ``sound`` [stems x frames x CHANNELS] at their ``gains`` [stems x frames] played
     whole, heard on the direct path as much as ``direct`` says."""
@@ -35,7 +36,7 @@ def played(
     return effects.apply(together, on[:, effects.ahead :], gains, direct)
 
 
-def at_rest(sound: np.ndarray, makeup: MakeupGains = NO_MAKEUP) -> np.ndarray:
+def at_rest(sound: np.ndarray, makeup: float = NO_MAKEUP) -> np.ndarray:
     """One stem [frames x CHANNELS] at rest."""
     return played(sound[None], np.ones((1, len(sound))), np.zeros(len(sound)), makeup)
 
@@ -46,11 +47,11 @@ def through_the_effects(sound: np.ndarray) -> np.ndarray:
     latency = leveler.latency + smearing.latency
     on = np.concatenate([sound, np.zeros((latency, 2))])
     heard = smearing(leveler(on[None]))[0, latency:]
-    return FilterChain([presence_cut(RATE), partition(RATE)])(heard)
+    return FilterChain([presence_cut(RATE), partition(RATE), low_cut(RATE)])(heard)
 
 
 def test_the_effects_are_named_in_their_order():
-    assert EFFECTS == ["leveler", "envelope_smearing", "presence", "occlusion"]
+    assert EFFECTS == ["leveler", "envelope_smearing", "presence", "occlusion", "low_cut"]
 
 
 def test_in_focus_the_music_is_as_it_was_whatever_its_gains_at_rest():
@@ -60,9 +61,9 @@ def test_in_focus_the_music_is_as_it_was_whatever_its_gains_at_rest():
     assert np.abs(heard - sound).max() < 1e-12
 
 
-def test_at_rest_the_music_goes_through_its_effects_and_its_makeup_gains_with_no_delay():
+def test_at_rest_the_music_goes_through_its_effects_and_its_makeup_gain_with_no_delay():
     sound = noise()
-    raised = MAKEUP.makeup * FilterChain([MAKEUP.bass_shelf(RATE)])(through_the_effects(sound))
+    raised = MAKEUP * through_the_effects(sound)
     assert direct_in(c.REST) == 0.0
     assert np.abs(at_rest(sound, MAKEUP) - raised).max() < 1e-6
 
@@ -86,10 +87,8 @@ def test_between_rest_and_focus_the_music_grows_louder_all_along():
     """From how loud it is at rest to how loud it is in focus, with no dip and no bump
     that is heard."""
     sound = noise()
-    makeup = makeup_gains(
-        {"bass": as_stem(sound), "drums": as_stem(3 * noise(2))}, {"bass": 1.0},
-        through_the_effects(sound), RATE,
-    )  # fmt: skip
+    stems = {"bass": as_stem(sound), "drums": as_stem(3 * noise(2))}
+    makeup = makeup_gain(stems, through_the_effects(sound), RATE)
     ones = np.ones((1, len(sound)))
     loud = [
         loudness_db(played(sound[None], ones, np.full(len(sound), direct), makeup))

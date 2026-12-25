@@ -3,21 +3,21 @@
 faint melody that "may well be a resting riff" (page 10, question 4, 2026-12-21), while the middle
 14-19 dB under its usual level was heard as silence (#thatPOWER's breakdown, pages 5 and 8).
 
-It is measured in the balance the presence cut and the occlusion give rest, not through the leveler
-and the envelope smearing too (rest_effects): they move the levels of quiet bars, and what song_map
-calls quiet was found without them.
+It is measured in the balance the presence cut and the occlusion give rest, not through the leveler,
+the envelope smearing and the low cut too (rest_effects): they move the levels of quiet bars, and
+what song_map calls quiet was found without them.
 """
 
 import numpy as np
 from scipy.signal import butter, sosfilt
 
 from adamus.realtime.filters import FilterChain
-from adamus.realtime.makeup import BASS_HZ, played
+from adamus.realtime.makeup import played
 from adamus.realtime.occlusion import partition
 from adamus.realtime.presence import presence_cut
 from adamus.song_analysis import decibels
 
-MELODY_HZ = (BASS_HZ, 4000.0)
+MELODY_HZ = (150.0, 4000.0)
 MELODY_ORDER = 4  # of the Butterworth band pass that keeps it
 
 

@@ -74,7 +74,6 @@ class EventFields(TypedDict, total=False):
     dropouts: int  # MUSIC_END: blocks the output played before they were ready
     rest: dict[str, float]  # MUSIC_START: how loud the stems its song plays at rest play there
     makeup: float  # MUSIC_START: how much its bed is raised at rest (realtime.makeup)
-    bass: float  # MUSIC_START: how much the bass of its bed is raised at rest
     effects: list[str]  # MUSIC_START: the effects it goes through at rest, in their order
     where: str  # ERROR
     message: str  # ERROR
@@ -106,7 +105,7 @@ METER = ("low", "high", "gain")  # its lowest and highest sample, and its gain a
 # MUSIC_START; a session whose MUSIC_START names none went through its occlusion alone, measured
 # in occlusion.f32.
 LEVELER, ENVELOPE_SMEARING = "leveler", "envelope_smearing"
-PRESENCE, OCCLUSION = "presence", "occlusion"
+PRESENCE, OCCLUSION, LOW_CUT = "presence", "occlusion", "low_cut"
 # The samples of the music's recording, of the sound of each stem and of a part of them played
 # back: 16 bits, as the stems are decoded (song_library), so they keep all the music played.
 SOUND_FORMAT = "PCM_16"

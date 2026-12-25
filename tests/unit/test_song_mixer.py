@@ -17,7 +17,7 @@ import pytest
 
 from adamus import constants as c
 from adamus.realtime import song_mixer
-from adamus.realtime.makeup import NO_MAKEUP, MakeupGains
+from adamus.realtime.makeup import NO_MAKEUP
 from adamus.realtime.rest_effects import RestEffects
 from adamus.realtime.song_mixer import (
     JUMP_FADE_S,
@@ -1017,13 +1017,12 @@ def test_the_effects_turn_back_from_where_it_is_however_often_the_state_turns():
     assert np.all(measured[row(4.0) + 1 :] == 0.0)  # in focus two beats after the last turn
 
 
-def test_at_rest_the_bed_is_raised_by_its_makeup_gains_and_in_focus_as_it_is():
-    """A constant stem passes the effects whole once they have settled and is all bass, so the
-    bed reads the makeup gain of its bass at rest."""
-    effects = RestEffects(RATE, len(STEMS), MakeupGains(makeup=2.5, bass=1.5))
+def test_at_rest_the_bed_goes_through_the_effects_and_in_focus_as_it_is():
+    """A constant stem is all low frequencies: the low cut leaves nothing of it at rest."""
+    effects = RestEffects(RATE, len(STEMS), 2.5)
     heard = play(mixer(("bass",), rest_effects=effects), 6.0, [(4.2, c.FOCUS)])
     gain = heard * FULL_SCALE / LEVEL
-    assert gain[frame(4.4)] == pytest.approx(1.5, abs=1e-2)
+    assert gain[frame(4.4)] == pytest.approx(0.0, abs=1e-2)
     assert gain[frame(5.5)] == pytest.approx(1.0, abs=1e-3)
 
 
