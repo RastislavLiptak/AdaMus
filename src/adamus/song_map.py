@@ -19,19 +19,24 @@ a bar the song does not play (past its seam).
 The bed is heard at rest in a bar where its melody at rest (realtime.rest_melody),
 in its second loudest beat, so that a riff with a rest in it is not thin, is SILENT_DB under its
 median bar at most (heard as silence 14-19 dB under, as a faint melody 6 dB under, pages 8 and 10),
-or where it stops: it plays a beat as loud and is silent (MOSTLY unheard) in every beat it is
-quieter in, the song's own stop-time, not a faint stretch (Black or White's hits and silences,
-played on at rest, were picked over looping the bars before them and over the band carrying them,
-page 15, 2026-12-21); and it falls silent in no break longer than BREAK_S, which is the song's own
-and is played
-through (the vocals sing through such a break, realtime.song_mixer).
+or where it stops: it plays a beat as loud and is silent in every beat it is quieter in, MOSTLY
+unheard or STOPPED_DB under its median bar, the song's own stop-time, not a faint stretch (Black or
+White's hits and silences, played on at rest, were picked over looping the bars before them and over
+the band carrying them, page 15, 2026-12-21; at 2:27 a trace of the bass is left between them, and
+rest played on there was picked over going back for ever, 2026-12-24); and it falls silent in no
+break longer than BREAK_S, which is the song's own and is played through (the vocals sing into such
+a break, realtime.song_mixer).
 
 The song never ends: at a seam it goes back, from the latest bar where the band still plays (no
 more than FADING_DB under its median bar over the phrase before) by a quarter of the song at least
-(LEAST_LOOP bars), where the band repeats itself across it (anywhere, not within a section) and the
-vocals, if the song has any, either repeat too, so that they sing on across it, or come back
-VOCAL_HOLE_S at most later or earlier than the song brings them back (a cut between sentences,
-never within one; IYWB's seam 1.6 s, page 9); of those the latest, the longest, the most alike.
+(LEAST_LOOP bars), where the band repeats itself across it (anywhere, not within a section, and
+SEAM_ALIKE at most) and the vocals, if the song has any, either repeat too, so that they sing on
+across it, or come back VOCAL_HOLE_S at most later or earlier than the song brings them back (a cut
+between sentences, never within one); of those the latest, then the longest, but where one
+goes from the start of a phrase to the start of another less than PHRASE_BARS before the latest,
+that one. The phrases follow the sections as the bars follow the downbeats (song_form). Left in the
+middle of a phrase, the song was heard to cut a riff in half (2026-12-23). Of the seams heard blind
+(2026-12-24) this takes the one picked, or one as good, in each of the 8 songs of the library.
 Vocals too sparse to tell their bars apart are taken as repeating nowhere. Where there is no such
 seam, the song goes back from its last bar, which it does not play, to the end of its intro.
 Past its seam nothing is played, so no jump lands there.
@@ -65,6 +70,7 @@ from adamus.song_form import (
     SongForm,
     mean_of,
     phrases_apart,
+    regular_places,
     section_of,
 )  # fmt: skip
 from adamus.song_timing import Timing, timing_of
@@ -74,10 +80,18 @@ RECENT_BARS = 2
 LEAST_JUMP = 2
 BREAK_S = 2.0
 SILENT_DB = 12.0
+# The stops of Black or White at 2:27 lie 36 dB under and more; a beat 31 dB under is still played,
+# faintly (#thatPOWER at 2:58).
+STOPPED_DB = 32.0
 FADING_DB = 10.0
 LEAST_LOOP = 16  # bars
 LOOP_SHARE = 4  # the seam goes back by this share of the song at least
-VOCAL_HOLE_S = 2.0
+# How unlike the band may be across a seam, a little more than across the jumps within a section:
+# at 0.77 the start of a phrase was picked blind over the middle of one at 0.71 (2026-12-24).
+SEAM_ALIKE = 0.78
+# Seams whose vocals came back up to 1.3 s late were heard as good, 1.6 and 1.8 s late as broken
+# (2026-12-24).
+VOCAL_HOLE_S = 1.4
 HEARD_BEFORE_S = 0.05  # a line ends where the vocals are heard this long before their pause
 SECOND_LOUDEST = -2
 RUNWAY_MOST = 64
@@ -162,12 +176,12 @@ def planned(form: SongForm, analysis: Analysis, bed_heard: np.ndarray, timing: T
     intro_end = next((bar for bar in starts if bar >= start + PHRASE_BARS), start)
     apart = np.abs(np.subtract.outer(np.arange(count), np.arange(count))) >= LEAST_JUMP
     landing = apart & (np.arange(count) >= intro_end)[None, :]
-    seams = landing & (band_cost <= ALIKE)
-    seam, sings_through = seam_of(form, analysis, band_cost, seams, intro_end)
+    seams = landing & (band_cost <= SEAM_ALIKE)
+    seam, sings_through = seam_of(form, analysis, seams, starts, intro_end)
     section = section_of(count, starts)
     played = np.arange(count) < seam[0]
     within = (section[:, None] == section[None, :]) & played[:, None] & played[None, :]
-    focus_jumps = seams & within
+    focus_jumps = landing & (band_cost <= ALIKE) & within
     rest_jumps = landing & (jump_cost(bed_unlike) <= ALIKE) & within
     skips = hole_skips(bed_heard, seam, intro_end, bed_unlike, band_unlike, timing)
     leaves = rest_jumps.copy()
@@ -206,7 +220,8 @@ def heard_at_rest(form: SongForm, analysis: Analysis, melody: np.ndarray) -> np.
                       for begin, end in itertools.pairwise(form.edges)])  # fmt: skip
     usual = np.median(level[whole]) if whole.any() else 0.0
     loud = melody >= usual - SILENT_DB
-    kept = loud | (silent_shares(form.times[: len(melody) + 1], silences) >= MOSTLY)
+    unheard = silent_shares(form.times[: len(melody) + 1], silences) >= MOSTLY
+    kept = loud | unheard | (melody <= usual - STOPPED_DB)
     stops = np.array([ok and loud[bar : bar + BAR_BEATS].any() and kept[bar : bar + BAR_BEATS].all()
                       for bar, ok in zip(form.bars, whole, strict=True)])  # fmt: skip
     return whole & open_ & ((level >= usual - SILENT_DB) | stops)
@@ -222,10 +237,11 @@ def silent_shares(times: np.ndarray, silences: list[list[float]]) -> np.ndarray:
 
 
 def seam_of(
-    form: SongForm, analysis: Analysis, band_cost: np.ndarray, seams: np.ndarray, intro_end: int
+    form: SongForm, analysis: Analysis, seams: np.ndarray, starts: list[int], intro_end: int
 ) -> tuple[tuple[int, int], bool]:
-    """The seam the song goes back at (see above), and whether its vocals sing on across it; where
-    there is none, from its last bar to the end of its intro."""
+    """The seam the song goes back at (see above), one of ``seams`` [bars x bars], its sections
+    beginning at ``starts``, and whether its vocals sing on across it; where there is none, from
+    its last bar to the end of its intro."""
     count, whole = len(form.bars), form.whole
     level = np.array([form.band_level[bar : bar + BAR_BEATS].mean() if ok else -np.inf
                       for bar, ok in zip(form.bars, whole, strict=True)])  # fmt: skip
@@ -242,13 +258,16 @@ def seam_of(
         for b in np.flatnonzero(seams[a]):
             if b > a - least:
                 continue
-            through = bool(repeated[a, b])
-            if through or abs(back_late(float(edges[a]), float(edges[b]))) <= VOCAL_HOLE_S:
-                found.append((a, a - b, -band_cost[a, b], int(b), through))
+            late = back_late(float(edges[a]), float(edges[b]))
+            if repeated[a, b] or abs(late) <= VOCAL_HOLE_S:
+                found.append((int(a), int(b)))  # the latest first, of each the longest first
     if not found:
         return (count - 1, intro_end), False
-    a, _, _, b, through = max(found)
-    return (a, b), through
+    latest, begins = found[0], regular_places(count, starts, PHRASE_BARS) == 0
+    at_phrases = ((a, b) for a, b in found
+                  if latest[0] - a < PHRASE_BARS and begins[a] and begins[b])  # fmt: skip
+    seam = next(at_phrases, latest)
+    return seam, bool(repeated[seam])
 
 
 def vocals_repeat(form: SongForm, analysis: Analysis) -> np.ndarray:

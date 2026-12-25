@@ -31,7 +31,7 @@ from tests.support.synthetic_songs import STEMS
 from tests.support.waiting import wait_until
 
 MUSE_2 = 38  # BrainFlow board id
-MAKEUP = MakeupGains(makeup=1.25, low_end=1.1, bass=0.9)  # how much its bed is raised at rest
+MAKEUP = MakeupGains(makeup=1.25, bass=0.9)  # how much its bed is raised at rest
 NUDGE_S = 1e-6  # every reading of the stand-in clock moves it on by this much
 HELD_S = 60  # of real time: the longest a test holds the readying of a song
 CHUNK = 64  # samples a poll of a stand-in source delivers at most

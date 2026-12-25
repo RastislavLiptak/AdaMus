@@ -29,13 +29,14 @@ SAME = pytest.approx(0.0, abs=1e-6)  # the chroma, made one in length, is so a h
 
 
 def test_the_bars_follow_the_downbeats_found():
-    places = regular_places(BEATS, list(range(0, BEATS, BAR_BEATS)))
+    places = regular_places(BEATS, list(range(0, BEATS, BAR_BEATS)), BAR_BEATS)
     assert places.tolist() == [beat % BAR_BEATS for beat in range(BEATS)]
 
 
 def test_a_downbeat_found_a_beat_off_now_and_then_does_not_break_a_bar():
     downbeats = [0, 4, 8, 13, 16, 20, 24, 28]
-    assert regular_places(BEATS, downbeats).tolist() == [beat % BAR_BEATS for beat in range(BEATS)]
+    places = regular_places(BEATS, downbeats, BAR_BEATS)
+    assert places.tolist() == [beat % BAR_BEATS for beat in range(BEATS)]
 
 
 def test_the_bars_move_where_more_than_grid_change_downbeats_agree_on_it_and_not_for_fewer():
@@ -44,12 +45,17 @@ def test_the_bars_move_where_more_than_grid_change_downbeats_agree_on_it_and_not
     count, early = 48, list(range(0, 24, BAR_BEATS))
     later = [*early, *range(25, 41, BAR_BEATS)]
     assert len(later) - len(early) > GRID_CHANGE
-    places = regular_places(count, later)
+    places = regular_places(count, later, BAR_BEATS)
     assert places[:21].tolist() == [beat % BAR_BEATS for beat in range(21)]
     assert places[25:].tolist() == [(beat - 1) % BAR_BEATS for beat in range(25, count)]
     fewer = [*early, 25, 29]
     assert len(fewer) - len(early) < GRID_CHANGE
-    assert regular_places(count, fewer).tolist() == [beat % BAR_BEATS for beat in range(count)]
+    kept = regular_places(count, fewer, BAR_BEATS)
+    assert kept.tolist() == [beat % BAR_BEATS for beat in range(count)]
+
+
+def test_the_places_are_told_in_whatever_length_of_a_bar_or_a_phrase():
+    assert regular_places(8, [2, 5], 3).tolist() == [1, 2, 0, 1, 2, 0, 1, 2]
 
 
 def test_the_beats_before_the_first_downbeat_are_no_bar():

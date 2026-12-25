@@ -43,8 +43,8 @@ GAIN_TOLERANCE = 1e-3
 # the music first (its effects at rest, its bed alone), its loudness less, so what is measured is
 # the spectral centroid, the correlate of brightness (Schubert & Wolfe, Acta Acustica 2006). Each
 # song of the library rendered whole in each state (2026-12-06), it told them apart best of the
-# measures of brightness with no cut-off to choose; with the effects at rest of now (2026-12-22):
-# r 0.95 the median, 0.89 the least; the loudness 0.55 and 0.39.
+# measures of brightness with no cut-off to choose; with the effects at rest of now (2026-12-25):
+# r 0.92 the median, 0.84 the least; the loudness (K-weighted) 0.67 and 0.50.
 SPECTRUM_FRAMES = 2048  # samples in a frame (43 ms at 48 kHz); half or twice moves r by under 0.02
 FRAME_HOP = SPECTRUM_FRAMES // 4
 SMOOTH_S = 1.0  # as Music ControlNet; a moving average (Savitzky-Golay of first order), which

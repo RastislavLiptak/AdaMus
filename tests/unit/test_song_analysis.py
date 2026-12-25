@@ -25,6 +25,7 @@ from adamus.song_analysis import (
     Analysis,
     analyse,
     beat_powers,
+    breaths_of,
     decibels,
     downbeats_among,
     heard_shares,
@@ -206,6 +207,15 @@ def test_vocals_that_breathe_shorter_than_a_pause_sing_on_and_silent_vocals_are_
     assert np.allclose(breathing.pauses, [[0.0, 2.0], [6.0, 8.0]], atol=TOLERANCE_S)
     instrumental = analysed_song(clicks(8), mono(8))
     assert np.allclose(instrumental.pauses, [[0.0, 8.0]], atol=TOLERANCE_S)
+
+
+def test_the_vocals_breathe_where_they_are_silent_for_a_fifth_of_a_second_at_any_rate():
+    """Told as finely as pauses, at the rate the song plays at; quieter by 10 dB they sing on."""
+    rate = 48000
+    vocals = np.ones(8 * rate)
+    for begin, end, gain in ((2.0, 2.25, 0.0), (4.0, 4.15, 0.0), (5.0, 5.5, 0.3), (6.0, 6.5, 0.1)):
+        vocals[round(begin * rate) : round(end * rate)] = gain
+    assert np.allclose(breaths_of(vocals, rate), [[2.0, 2.25], [6.0, 6.5]], atol=0.011)
 
 
 def test_a_pause_is_heard_against_how_loud_the_vocals_sing_around_it():

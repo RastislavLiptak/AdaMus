@@ -29,7 +29,7 @@ LOW_HZ, HIGH_HZ = 100.0, 2000.0  # as high as it sounds: the bed, and the vocals
 # Two riffs of eight bars, each of two that come round (A B, C D), between an intro and an outro
 # of two bars each.
 TWO_RIFFS = "IJ" + "AB" * 4 + "CD" * 4 + "EF"
-# One riff of two bars twelve times between them: it goes back at its seam from bar 23 to bar 5.
+# One riff of two bars twelve times between them: it goes back at its seam from bar 23 to bar 7.
 ONE_RIFF = "IJ" + "AB" * 12 + "EF"
 # Three sections of a riff of two bars each, the first beginning at bar 2.
 THREE_SECTIONS = "IJ" + "AB" * 6 + "CD" * 6 + "GH" * 6 + "EF"
@@ -106,7 +106,7 @@ def played_straight(song: Analysis, start: int = 0) -> SongMap:
     the bed heard at rest in every bar, none placed in the music against another; of a song told
     by its beats alone, as the tests of the mixer tell it."""
     beats = len(song.beats) - 1
-    bars = np.flatnonzero(regular_places(beats, song.downbeats) == 0)  # as song_form has them
+    bars = np.flatnonzero(regular_places(beats, song.downbeats, BAR_BEATS) == 0)  # as the form has
     bar_s = np.diff(np.append(np.array(song.beats)[bars], song.beats[-1]))
     count = len(bars)
     every, none = np.ones(count, dtype=bool), np.zeros((count, count), dtype=bool)

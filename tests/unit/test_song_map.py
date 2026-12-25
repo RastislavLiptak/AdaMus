@@ -17,12 +17,15 @@ from adamus.song_map import (
     LEAST_LOOP,
     MOSTLY,
     RUNWAY_MOST,
+    SEAM_ALIKE,
     SILENT_DB,
+    STOPPED_DB,
     VOCAL_HOLE_S,
     heard_at_rest,
     jump_cost,
     runways,
     safe_bars,
+    seam_of,
     singer_back_late,
 )
 from adamus.stems import VOICE
@@ -118,11 +121,12 @@ def test_the_bed_is_not_heard_at_rest_in_a_bar_it_falls_silent_in_for_longer_tha
 
 def test_the_bed_is_heard_at_rest_where_it_stops_but_not_where_it_plays_faint():
     """Bar 2 hits on its first beat and is silent in the rest, a stop-time; bar 4 hits as well but
-    plays on faint in its rest; bar 6 is silent in its last beat for less than MOSTLY of it."""
+    plays on faint in its rest; bar 6 is silent in its last beat for less than MOSTLY of it. As
+    faint as STOPPED_DB under the usual, what is left between the hits is a trace, not heard."""
     song = told("ABCDEFGH")
     melody = np.zeros(len(song.beats) - 1)
     for bar in (2, 4, 6):
-        melody[bar * BAR_BEATS + 1 : (bar + 1) * BAR_BEATS] = -60.0
+        melody[bar * BAR_BEATS + 1 : (bar + 1) * BAR_BEATS] = 1.0 - STOPPED_DB
     silent = replace(song, unheard={BED: [
         [2 * BAR_S + BEAT_S, 3 * BAR_S],
         [6 * BAR_S + BEAT_S, 7 * BAR_S - BEAT_S * (1 - MOSTLY) - 0.01],
@@ -131,6 +135,7 @@ def test_the_bed_is_heard_at_rest_where_it_stops_but_not_where_it_plays_faint():
         True, True, True, True, False, True, False, True,
     ]  # fmt: skip
     assert not heard_at_rest(SongForm(song), song, melody)[2]  # faint, not silent
+    assert heard_at_rest(SongForm(song), song, melody - (melody < 0)).all()  # a trace
 
 
 def test_the_song_goes_back_at_its_latest_bar_by_a_quarter_of_it_at_least():
@@ -140,6 +145,62 @@ def test_the_song_goes_back_at_its_latest_bar_by_a_quarter_of_it_at_least():
     assert end == len(ONE_RIFF) - PHRASE_BARS - 1  # the latest bar with a phrase after it
     assert song_map.sings_through  # it has no vocals to break
     assert song_map.beat_after(int(song_map.bars[end]) - 1) == song_map.bars[back]
+
+
+def seam_among(cuts, song=None):
+    """The seam of a song of 48 bars, its phrases beginning on every fourth, that may go back at
+    ``cuts`` alone."""
+    song = song or told("AB" * 24)
+    seams = np.zeros((48, 48), dtype=bool)
+    seams[tuple(zip(*cuts, strict=True))] = True
+    starts = list(range(0, 48, 2 * PHRASE_BARS))
+    return seam_of(SongForm(song), song, seams, starts, 0)[0]
+
+
+def test_the_song_goes_back_from_the_start_of_a_phrase_to_the_start_of_another_where_it_can():
+    """Within the phrase before its latest seam: one a phrase or more before it, or from or to the
+    middle of a phrase, is not taken instead of it."""
+    assert seam_among([(39, 10), (36, 12), (36, 8)]) == (36, 8)  # the longest of them
+    assert seam_among([(40, 10), (36, 12)]) == (40, 10)
+    assert seam_among([(39, 10), (36, 11), (37, 12)]) == (39, 10)
+
+
+def test_the_vocals_sing_through_the_seam_taken_not_the_latest_one():
+    """Every bar sung differently but those around bar 39, sung as around bar 11: they would sing
+    on across that seam, and come back after the one taken, at the starts of phrases."""
+    words = [chr(ord("A") + bar % 26) for bar in range(48)]
+    words[37:42] = words[9:14]
+    song = replace(told("AB" * 24, sung="".join(words)), pauses=[[24.1, 24.3], [70.0, 71.0]])
+    seams, starts = np.zeros((48, 48), dtype=bool), list(range(0, 48, 2 * PHRASE_BARS))
+    seams[39, 11] = True
+    assert seam_of(SongForm(song), song, seams, starts, 0) == ((39, 11), True)
+    seams[36, 12] = True
+    assert seam_of(SongForm(song), song, seams, starts, 0) == ((36, 12), False)
+
+
+def test_the_song_goes_back_only_where_its_vocals_come_back_nearly_as_soon_as_in_it():
+    """Every bar sung differently; the line before bar 36, at 72 s, ends at 70 s and the next one
+    begins a second later; after bar 12, at 24 s, one begins at 24.3 s, 1.3 s late, or at 24.6 s."""
+    sung = "".join(chr(ord("A") + bar % 26) for bar in range(48))
+    for begins, seam in ((24.3, (36, 12)), (24.6, (47, 0))):
+        song = replace(told("AB" * 24, sung=sung), pauses=[[24.1, begins], [70.0, 71.0]])
+        assert seam_among([(36, 12)], song) == seam
+
+
+def test_the_song_goes_back_where_it_is_a_little_less_alike_than_it_may_jump_in_focus(monkeypatch):
+    seam = mapped(told(ONE_RIFF)).seam
+    monkeypatch.setattr(
+        "adamus.song_map.jump_cost", lambda unlike: np.maximum(jump_cost(unlike), 0.77)
+    )
+    assert ALIKE < 0.77 < SEAM_ALIKE
+    less_alike = mapped(told(ONE_RIFF))
+    assert less_alike.seam == seam
+    assert not (less_alike.focus_jumps | less_alike.rest_jumps).any()
+
+
+def test_the_seam_and_the_stops_are_set_as_heard():
+    """Picked blind, or between what was heard as good and as broken (2026-12-24)."""
+    assert (SEAM_ALIKE, VOCAL_HOLE_S, STOPPED_DB) == (0.78, 1.4, 32.0)
 
 
 def test_the_seam_lies_before_the_band_fades_out():

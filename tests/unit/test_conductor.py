@@ -87,7 +87,7 @@ def test_the_music_begins_on_the_first_bar_of_the_first_section_whose_bed_is_hea
 
 
 def test_in_focus_the_song_plays_on_and_goes_back_at_its_seam_only():
-    assert walk(song(), 20, 0, c.FOCUS, 8) == [21, 22, 5, 6, 7, 8, 9, 10]
+    assert walk(song(), 20, 0, c.FOCUS, 8) == [21, 22, 7, 8, 9, 10, 11, 12]
 
 
 def test_in_focus_the_song_plays_on_through_a_hole_rest_would_skip():
@@ -105,7 +105,7 @@ def test_at_rest_a_riff_played_whole_is_held_and_then_the_song_plays_on():
     """Rest begins at bar 16 as the band fades out over it; from bar 17, played whole, it holds
     the riff of four bars four times (as long as the song plays its run), then plays on."""
     heard = walk(song(), 15, LAST_BEAT, c.REST, 21)
-    assert heard == [16, *[17, 18, 19, 20] * 4, 21, 22, 5, 6]
+    assert heard == [16, *[17, 18, 19, 20] * 4, 21, 22, 7, 8]
 
 
 def test_rest_skips_a_hole_forward():

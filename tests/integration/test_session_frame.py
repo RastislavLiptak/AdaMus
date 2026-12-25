@@ -97,7 +97,7 @@ class TestSessionFrame:
         assert (short.music.started, short.music.stopped) == (1, 1)
         (began,) = short.events_of("MUSIC_START")
         assert began["rest"] == rest_of_song()
-        assert (began["makeup"], began["low_end"], began["bass"]) == MAKEUP
+        assert (began["makeup"], began["bass"]) == MAKEUP
         effects = ["leveler", "envelope_smearing", "presence", "occlusion"]
         assert began["effects"] == effects  # in their order
         first = short.music_lines[0]

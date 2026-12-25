@@ -27,7 +27,8 @@ loudest around for GAP_S at least: where a word is not cut, which they go out in
 that would cut them, as any is better than the cut. On the same songs: 70 gaps a minute of
 singing, the next 0.8 s on (median), within 3 s 90 % of the time. Going out at rest, they wait
 for a pause instead: a breath within a line, half a second and 11 dB under, was heard as the line
-cut off too soon (2026-12-01).
+cut off too soon (2026-12-01); but near the end of a break of the bed they go out in a breath as
+well (breaths_of, realtime.song_mixer).
 
 A stem is not heard where it is UNHEARD_DB under the loudest of the song for UNHEARD_S at least.
 How high it sounds is where its spectrum is centred (its spectral centroid), the median over
@@ -71,6 +72,7 @@ SILENCE_DB = 60.0  # a stretch this far under the loudest of the song is silence
 VOICE_DB = 15.0  # vocals this far under how loud they sang around pause, the reverb dying away
 VOICE_AROUND_S = 3.0  # the stretches around one, it in their middle: a phrase or so
 PAUSE_S = 0.3  # vocals silent this long pause between phrases; shorter they breathe in one
+BREATH_S = 0.2  # vocals silent this long breathe, within a phrase too
 GAP_DB, GAP_S = 6.0, 0.2  # vocals this far under the loudest around this long rest between words
 GAP_SMOOTH_S = 0.05  # how long the level of the vocals is averaged over for their gaps
 UNHEARD_DB = 40.0
@@ -161,11 +163,10 @@ def analyse(mixture: np.ndarray, stems: dict[str, np.ndarray]) -> Analysis:
     gaps: list[list[float]] = []
     if VOICE in stems:
         sung = levels(stems[VOICE])
-        span = round(VOICE_AROUND_S / LEVEL_S)  # centred on each stretch
-        singing = (sung >= maximum_filter1d(sung, span) - VOICE_DB) & (sung >= silent)
-        pauses = times_of(quiet_runs(singing, PAUSE_S, LEVEL_S))
+        singing = under_around(sung) <= VOICE_DB
+        pauses = times_of(quiet_runs(singing & (sung >= silent), PAUSE_S, LEVEL_S))
         smooth = uniform_filter1d(sung, round(GAP_SMOOTH_S / LEVEL_S))
-        voicing = (smooth >= maximum_filter1d(smooth, span) - GAP_DB) & (sung >= silent)
+        voicing = (under_around(smooth) <= GAP_DB) & (sung >= silent)
         gaps = times_of(quiet_runs(voicing, GAP_S, LEVEL_S))
     unheard = {name: times_of(unheard_runs(levels(stem) - heard.max(), LEVEL_S))
                for name, stem in stems.items()}  # fmt: skip
@@ -182,6 +183,21 @@ def analyse(mixture: np.ndarray, stems: dict[str, np.ndarray]) -> Analysis:
         level=level,
         chroma=chroma,
     )
+
+
+def under_around(sung: np.ndarray) -> np.ndarray:
+    """How far the vocals, ``sung`` as loud in each stretch of LEVEL_S (dB), are under the loudest
+    they are in the VOICE_AROUND_S around each."""
+    return np.asarray(maximum_filter1d(sung, round(VOICE_AROUND_S / LEVEL_S)) - sung)
+
+
+def breaths_of(vocals: np.ndarray, rate: int) -> list[list[float]]:
+    """Where ``vocals`` (mono at ``rate``) pause for BREATH_S at least, each [start_s, end_s]: the
+    pauses between phrases, and the shorter ones they breathe in within one."""
+    stretch = round(LEVEL_S * rate)
+    under = under_around(levels(vocals, stretch))
+    runs = quiet_runs(under <= VOICE_DB, BREATH_S, stretch / rate)
+    return [[a * stretch / rate, b * stretch / rate] for a, b in runs]
 
 
 def slice_features(

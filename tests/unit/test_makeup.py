@@ -1,5 +1,5 @@
-"""makeup: the bed at rest raised to be as loud as without its effects, its low end held to its
-share of that, its bass and its peak under those of the whole song, and stepped back from there."""
+"""makeup: the bed at rest raised to be as loud as without its effects, its bass and its peak under
+those of the whole song, and all of it stepped back from there, its bass further."""
 
 import numpy as np
 import pytest
@@ -8,18 +8,17 @@ from adamus.realtime.filters import FilterChain, amplitude
 from adamus.realtime.makeup import (
     BASS_HZ,
     BASS_STEP_BACK_DB,
-    LOW_END_HZ,
     NO_MAKEUP,
     PIECE,
+    STEP_BACK_DB,
     MakeupGains,
     low_shelf,
     makeup_gains,
     power_spectrum,
-    reference,
     response,
     under,
 )
-from adamus.song_analysis import k_filters
+from adamus.realtime.occlusion import partition
 from adamus.song_library import CHANNELS, FULL_SCALE
 from tests.support.filter_sounds import RATE, SECONDS, as_stem, level_db, loudness_db, noise, tone
 
@@ -33,31 +32,30 @@ def gains(stems: dict[str, np.ndarray], rest: dict[str, float], through: np.ndar
 
 
 def matched(found: MakeupGains) -> MakeupGains:
-    """``found`` before its bass stepped back."""
-    return found._replace(bass=found.bass * amplitude(BASS_STEP_BACK_DB))
+    """``found`` before it stepped back."""
+    return MakeupGains(
+        found.makeup * amplitude(STEP_BACK_DB),
+        found.bass * amplitude(STEP_BACK_DB + BASS_STEP_BACK_DB),
+    )
 
 
 def raised(sound: np.ndarray, found: MakeupGains) -> np.ndarray:
-    return found.makeup * FilterChain(found.shelves(RATE))(sound)
+    return found.makeup * FilterChain([found.bass_shelf(RATE)])(sound)
 
 
 def darker(sound: np.ndarray) -> np.ndarray:
-    """``sound`` as the effects at rest leave it, in its balance alone."""
-    return FilterChain([*reference(RATE), reference(RATE)[1]])(sound)
+    """``sound`` without its high frequencies, as the effects at rest leave it."""
+    return FilterChain([partition(RATE)])(sound)
 
 
-def test_the_low_end_and_the_bass_are_raised_by_their_gains_and_the_rest_by_the_makeup():
-    found = MakeupGains(makeup=4.0, low_end=2.0, bass=1.0)
+def test_the_bass_is_raised_by_its_gain_and_the_rest_by_the_makeup():
+    found = MakeupGains(makeup=4.0, bass=1.0)
 
     def raised_db(hz: float) -> float:
         return level_db(raised(tone(hz), found)) - level_db(tone(hz))
 
     assert raised_db(30.0) == pytest.approx(0.0, abs=0.15)
     assert raised_db(4000.0) == pytest.approx(12.04, abs=0.1)
-    only_low = MakeupGains(makeup=4.0, low_end=2.0, bass=2.0)
-    assert level_db(raised(tone(40.0), only_low)) - level_db(tone(40.0)) == pytest.approx(
-        6.02, abs=0.1
-    )
 
 
 def test_a_shelf_scales_what_lies_under_its_corner_and_keeps_what_lies_over_it():
@@ -91,7 +89,7 @@ def test_what_lies_under_a_frequency_is_a_quarter_of_the_power_at_it():
     assert 10 * np.log10(share) == pytest.approx([0.0, -6.02, -48.2], abs=0.1)
 
 
-def test_the_bed_is_as_loud_as_without_its_effects_and_its_bass_steps_back_from_there():
+def test_the_bed_steps_back_from_as_loud_as_without_its_effects_and_its_bass_further():
     """Two stems in the bed at half gain, a third out of it; the song much louder than its bed,
     so the gain is not held under its peak nor its bass under the song's."""
     stems = {"bass": as_stem(noise(1)), "piano": as_stem(noise(2)), "drums": as_stem(3 * noise(3))}
@@ -100,49 +98,33 @@ def test_the_bed_is_as_loud_as_without_its_effects_and_its_bass_steps_back_from_
     found = gains(stems, {"bass": 0.5, "piano": 0.5}, through)
     whole = matched(found)
     assert loudness_db(raised(through, whole)) == pytest.approx(loudness_db(bed), abs=0.05)
-    assert whole.bass == pytest.approx(whole.low_end)
-    assert decibels_of(found.low_end / found.bass) == pytest.approx(BASS_STEP_BACK_DB)
+    over_bass = found._replace(bass=found.makeup)  # the step back of it all alone
+    stepped_back = loudness_db(raised(through, over_bass))
+    assert stepped_back == pytest.approx(loudness_db(bed) - STEP_BACK_DB, abs=0.05)
+    assert decibels_of(found.makeup / found.bass) == pytest.approx(BASS_STEP_BACK_DB)
 
 
-def low_share(sound: np.ndarray) -> float:
-    """The share of the loudness of ``sound`` that lies under LOW_END_HZ."""
-    heard = power_spectrum(iter([sound])) * response(RATE, *k_filters(RATE))
-    return float(np.sum(heard * under(LOW_END_HZ, RATE)) / np.sum(heard))
-
-
-def test_the_low_end_is_held_to_its_share_in_the_balance_of_the_reference():
-    stems = {"bass": as_stem(noise(1)), "drums": as_stem(3 * noise(3))}
-    bed = stems["bass"] / FULL_SCALE
-    through = darker(bed)
-    balanced = low_share(FilterChain(reference(RATE))(bed))
-    assert low_share(through) > balanced + 0.05  # it would boom
-    whole = matched(gains(stems, {"bass": 1.0}, through))
-    assert whole.low_end < whole.makeup
-    assert low_share(raised(through, whole)) == pytest.approx(balanced, abs=0.002)
-
-
-def test_a_low_end_within_its_share_is_not_raised():
-    """The effects took nothing: the bed is brighter than the reference already."""
+def test_a_bed_its_effects_took_nothing_of_is_not_raised():
     stems = {"bass": as_stem(noise(1)), "drums": as_stem(3 * noise(3))}
     whole = matched(gains(stems, {"bass": 1.0}, stems["bass"] / FULL_SCALE))
-    assert whole == pytest.approx((1.0, 1.0, 1.0), abs=1e-3)
+    assert whole == pytest.approx((1.0, 1.0), abs=1e-3)
 
 
 def test_the_bass_of_the_bed_is_never_raised_over_the_bass_of_the_song():
     """The bed is all the bass of the song, or less than a half of it."""
     bed = noise(10)
     stems = {"bass": as_stem(bed), "drums": as_stem(0.2 * tone(5000.0, SECONDS))}
-    through = FilterChain([reference(RATE)[1]] * 2)(bed)
+    through = darker(bed)
     bass = under(BASS_HZ, RATE)
 
     def bass_db(sound: np.ndarray) -> float:
         return float(10 * np.log10(np.sum(power_spectrum(iter([sound])) * bass)))
 
     whole = matched(gains(stems, {"bass": 1.0}, through))
-    assert whole.bass < whole.low_end
+    assert whole.bass < whole.makeup
     assert bass_db(raised(through, whole)) == pytest.approx(bass_db(bed), abs=0.6)
     half = matched(gains(stems, {"bass": 0.4}, 0.4 * through))
-    assert half.bass == pytest.approx(half.low_end)
+    assert half.bass == pytest.approx(half.makeup)
 
 
 def test_the_bed_never_peaks_over_the_whole_song():

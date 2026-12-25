@@ -9,7 +9,7 @@ from adamus.realtime.envelope_smearing import EnvelopeSmearing
 from adamus.realtime.filters import FilterChain
 from adamus.realtime.leveler import Leveler
 from adamus.realtime.makeup import NO_MAKEUP, PIECE, MakeupGains, makeup_gains
-from adamus.realtime.occlusion import transmission
+from adamus.realtime.occlusion import partition
 from adamus.realtime.presence import presence_cut
 from adamus.realtime.rest_effects import (
     EFFECTS,
@@ -20,7 +20,7 @@ from adamus.realtime.rest_effects import (
 from adamus.song_library import FULL_SCALE
 from tests.support.filter_sounds import RATE, as_stem, in_blocks, loudness_db, noise, tone
 
-MAKEUP = MakeupGains(3.0, 2.0, 1.2)
+MAKEUP = MakeupGains(3.0, 1.2)
 
 
 def played(
@@ -46,7 +46,7 @@ def through_the_effects(sound: np.ndarray) -> np.ndarray:
     latency = leveler.latency + smearing.latency
     on = np.concatenate([sound, np.zeros((latency, 2))])
     heard = smearing(leveler(on[None]))[0, latency:]
-    return FilterChain([presence_cut(RATE), *transmission(RATE)])(heard)
+    return FilterChain([presence_cut(RATE), partition(RATE)])(heard)
 
 
 def test_the_effects_are_named_in_their_order():
@@ -62,7 +62,7 @@ def test_in_focus_the_music_is_as_it_was_whatever_its_gains_at_rest():
 
 def test_at_rest_the_music_goes_through_its_effects_and_its_makeup_gains_with_no_delay():
     sound = noise()
-    raised = MAKEUP.makeup * FilterChain(MAKEUP.shelves(RATE))(through_the_effects(sound))
+    raised = MAKEUP.makeup * FilterChain([MAKEUP.bass_shelf(RATE)])(through_the_effects(sound))
     assert direct_in(c.REST) == 0.0
     assert np.abs(at_rest(sound, MAKEUP) - raised).max() < 1e-6
 

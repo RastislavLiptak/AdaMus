@@ -3,15 +3,18 @@
 faint melody that "may well be a resting riff" (page 10, question 4, 2026-12-21), while the middle
 14-19 dB under its usual level was heard as silence (#thatPOWER's breakdown, pages 5 and 8).
 
-It is measured in the balance those tests were heard in, makeup.REFERENCE, not through the effects
-at rest: they move the levels of quiet bars, and what song_map calls quiet was found in this one.
+It is measured in the balance the presence cut and the occlusion give rest, not through the leveler
+and the envelope smearing too (rest_effects): they move the levels of quiet bars, and what song_map
+calls quiet was found without them.
 """
 
 import numpy as np
 from scipy.signal import butter, sosfilt
 
 from adamus.realtime.filters import FilterChain
-from adamus.realtime.makeup import BASS_HZ, played, reference
+from adamus.realtime.makeup import BASS_HZ, played
+from adamus.realtime.occlusion import partition
+from adamus.realtime.presence import presence_cut
 from adamus.song_analysis import decibels
 
 MELODY_HZ = (BASS_HZ, 4000.0)
@@ -23,7 +26,7 @@ def melody_at_rest(
 ) -> np.ndarray:
     """How loud the melody of the bed, the ``stems`` at their gains at rest ``rest``, is in each
     beat from each of ``beats`` (s) to the next, in dB, both channels as one."""
-    balance = FilterChain(reference(rate))
+    balance = FilterChain([presence_cut(rate), partition(rate)])
     band = np.asarray(butter(MELODY_ORDER, MELODY_HZ, btype="band", fs=rate, output="sos"))
     state = np.zeros((len(band), 2))
     edges = (np.asarray(beats) * rate).astype(int)

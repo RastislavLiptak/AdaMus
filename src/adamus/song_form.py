@@ -39,7 +39,7 @@ from adamus.song_analysis import SLICES, Analysis, decibels, power_of
 from adamus.stems import VOICE
 
 BAR_BEATS = 4
-GRID_CHANGE = 3.0  # downbeats found elsewhere it takes to move the phase of the grid
+GRID_CHANGE = 3.0  # starts found elsewhere it takes to move the phase of the grid
 RANGE_DB = 50.0
 LOUDEST = 99  # percentile of a stem's spectrum taken for its loudest: no lone peak sets it
 MASK_DB = (20.0, 40.0)
@@ -58,23 +58,23 @@ APART_BARS = 2
 NO_BAR = -1
 
 
-def regular_places(count: int, downbeats: list[int]) -> np.ndarray:
-    """The place of each of ``count`` beats in its bar of BAR_BEATS (0 on its downbeat), the
-    phase following ``downbeats`` (beats) but changing only where more than GRID_CHANGE of them
-    agree."""
-    places = np.arange(BAR_BEATS)
+def regular_places(count: int, starts: list[int], length: int) -> np.ndarray:
+    """The place of each of ``count`` beats in its bar, or bars in their phrase, of ``length`` (0 on
+    its first), the phase following the ``starts`` found but changing only where more than
+    GRID_CHANGE of them agree."""
+    places = np.arange(length)
     hit = np.zeros(count, dtype=bool)
-    hit[[beat for beat in downbeats if beat < count]] = True
+    hit[[start for start in starts if start < count]] = True
     score = np.where(places == 0, float(hit[0]), 0.0)  # the best path ending at each place
-    back = np.zeros((count, BAR_BEATS), dtype=int)
-    for beat in range(1, count):
+    back = np.zeros((count, length), dtype=int)
+    for place in range(1, count):
         on, moved = np.roll(score, 1), score.max() - GRID_CHANGE
-        back[beat] = np.where(on >= moved, (places - 1) % BAR_BEATS, int(score.argmax()))
-        score = np.maximum(on, moved) + (places == 0) * hit[beat]
+        back[place] = np.where(on >= moved, (places - 1) % length, int(score.argmax()))
+        score = np.maximum(on, moved) + (places == 0) * hit[place]
     found = np.zeros(count, dtype=int)
     found[-1] = int(score.argmax())
-    for beat in range(count - 1, 0, -1):
-        found[beat - 1] = back[beat, found[beat]]
+    for place in range(count - 1, 0, -1):
+        found[place - 1] = back[place, found[place]]
     return found
 
 
@@ -85,7 +85,7 @@ class SongForm:
         count = len(analysis.beats) - 1  # whole beats
         self.count = count
         self.times = np.array(analysis.beats)  # s, of each beat and of the end of the last
-        self.bars = np.flatnonzero(regular_places(count, analysis.downbeats) == 0)
+        self.bars = np.flatnonzero(regular_places(count, analysis.downbeats, BAR_BEATS) == 0)
         self.whole = self.bars + BAR_BEATS <= count  # of each bar, whether it has all its beats
         self.edges = np.append(self.times[self.bars], self.times[count])  # s: bars, then the end
         self.bar_s = np.diff(self.edges)

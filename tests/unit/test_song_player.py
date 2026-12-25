@@ -25,6 +25,7 @@ from tests.support.synthetic_songs import STEMS
 OUTPUT, OTHER = "Speakers", "Microphone"
 DEVICE_RATE = 48000
 BLOCK = 1024  # frames the stand-in output asks for at a time
+BLOCKS = 60  # longer than the music takes to rise to where it plays at rest
 
 
 class StandInOutput:
@@ -162,10 +163,10 @@ def test_how_each_stem_played_its_effects_at_rest_and_where_in_the_song_it_was_a
     files = MusicFiles.in_folder(tmp_path)
     player.prepare(tmp_path / "song")
     player.start(files)
-    StandInOutput.made[-1].ask(40)
+    StandInOutput.made[-1].ask(BLOCKS)
     player.stop()
     rows = np.fromfile(files.stems, dtype=np.float32).reshape(-1, len(STEMS), len(METER))
-    assert len(rows) == 40 * BLOCK // (DEVICE_RATE // METER_HZ)  # every slice played
+    assert len(rows) == BLOCKS * BLOCK // (DEVICE_RATE // METER_HZ)  # every slice played
     measured = np.fromfile(files.rest_effects, dtype=np.float32)
     assert np.array_equal(measured, np.ones(len(rows)))  # all through them at rest
     positions = np.fromfile(files.song_positions, dtype=np.float32).astype(float)
@@ -173,7 +174,7 @@ def test_how_each_stem_played_its_effects_at_rest_and_where_in_the_song_it_was_a
     assert np.diff(positions) == pytest.approx(1 / METER_HZ, abs=1e-5)  # on through the song
     gains = dict(zip(STEMS, rows[-1, :, 2], strict=True))  # in the order of the song
     rest = rest_of(stand_in_songs.analysis())  # its bed: the bass and the other instruments
-    assert gains == pytest.approx({name: rest.get(name, 0.0) for name in STEMS})  # as it began
+    assert gains == pytest.approx({name: rest.get(name, 0.0) for name in STEMS})  # risen to rest
     other, drums = (rows[:, STEMS.index(name)] for name in ("other", "drums"))
     assert np.all(other[:, 0] <= other[:, 1]) and other[:, 1].max() > 0
     assert np.all(drums[:, :2] == 0)

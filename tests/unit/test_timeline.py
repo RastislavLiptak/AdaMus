@@ -643,7 +643,7 @@ def test_every_event_lies_at_the_samples_received_when_it_happened_as_a_console_
         assert line.text.startswith(event["type"])
     texts = [line.text for line in lines]
     assert (
-        "MUSIC_START rest=bass:0.89,other:0.89 makeup=1.25 low_end=1.1 bass=0.9 "
+        "MUSIC_START rest=bass:0.89,other:0.89 makeup=1.25 bass=0.9 "
         "effects=leveler,envelope_smearing,presence,occlusion"
     ) in texts
     assert "MUSIC_END dropouts=0" in texts

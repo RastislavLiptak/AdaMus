@@ -10,8 +10,9 @@ downbeat at rest, in this order:
 - where rest begins at the beat before, the band still fades out over this one: a jump here is
   heard by it, so it is judged as in focus (song_map.focus_jumps), and no hole is skipped yet;
 - where rest begins just before a break its bed falls silent in, within the next bar, and no jump
-  leads out, the band plays on through the break until the bed is heard again (carrying): silence
-  just after a switch is heard as the music cut off, as with the vocals (realtime.song_mixer);
+  leads out, the band plays on through the break until the bed is heard again (carrying), going
+  out over its last beat: silence just after a switch is heard as the music cut off, as with the
+  vocals (realtime.song_mixer);
 - rest holds a riff it has played whole (riff_holds);
 - rest skips a hole forward, as a film runs on while one is out;
 - in a bar from which it cannot go on for ever, it leaves before the hole by a jump the song

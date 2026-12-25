@@ -6,9 +6,9 @@ At rest it goes through EFFECTS in their order: each stem through its own levele
 envelope smearing (envelope_smearing), which take the pulse of the beat and the articulation of
 the notes out of it, and all of them together through the presence cut (presence) and the
 occlusion (occlusion), which take its high frequencies; then it is raised by its makeup gains
-(makeup). On 61 s of each of the 8 songs of the library (2026-12-22) rest has so half the strength
-of the onsets of focus and of the movement of its bass; the lighter effects of before, the last two
-alone, left it 70 and 87 % of them, and still drew attention.
+(makeup). The last two alone left rest 70 % of the strength of the onsets of focus and 87 % of the
+movement of its bass, on 61 s of each of the 8 songs of the library (2026-12-22), and it still drew
+attention.
 
 The effects on the stems hear the music ``ahead`` of the output: a song is known before it plays,
 so nothing is delayed, neither the music in focus nor its way to rest and back. They act on a stem
@@ -31,15 +31,15 @@ from adamus.realtime.envelope_smearing import EnvelopeSmearing
 from adamus.realtime.filters import Filter, FilterChain
 from adamus.realtime.leveler import Leveler
 from adamus.realtime.makeup import NO_MAKEUP, PIECE, MakeupGains
-from adamus.realtime.occlusion import transmission
+from adamus.realtime.occlusion import partition
 from adamus.realtime.presence import presence_cut
 from adamus.session_format import ENVELOPE_SMEARING, LEVELER, OCCLUSION, PRESENCE
 from adamus.song_library import sound_of
 
 STEM_EFFECTS = {LEVELER: Leveler, ENVELOPE_SMEARING: EnvelopeSmearing}  # on each stem alone
-MIX_EFFECTS: dict[str, Callable[[int], list[Filter]]] = {  # on all of them together
-    PRESENCE: lambda rate: [presence_cut(rate)],
-    OCCLUSION: transmission,
+MIX_EFFECTS: dict[str, Callable[[int], Filter]] = {  # on all of them together
+    PRESENCE: presence_cut,
+    OCCLUSION: partition,
 }
 EFFECTS = [*STEM_EFFECTS, *MIX_EFFECTS]
 
@@ -50,10 +50,8 @@ class RestEffects:
 
     def __init__(self, rate: int, stems: int, makeup: MakeupGains) -> None:
         self._on_stems = [effect(rate, stems) for effect in STEM_EFFECTS.values()]
-        self._on_mix = FilterChain(
-            [stage for effect in MIX_EFFECTS.values() for stage in effect(rate)]
-        )
-        self._shelves = FilterChain(makeup.shelves(rate))
+        self._on_mix = FilterChain([effect(rate) for effect in MIX_EFFECTS.values()])
+        self._bass = FilterChain([makeup.bass_shelf(rate)])
         self._makeup = makeup.makeup
         self.ahead = sum(effect.latency for effect in self._on_stems)
 
@@ -75,7 +73,7 @@ class RestEffects:
         """``sound``, the stems together at their ``gains``, with each of its frames heard on the
         direct path as much as ``direct`` says, through the effects for the rest, of which
         ``coming`` comes in ahead (see through)."""
-        through = self._shelves(self.through(coming, gains))
+        through = self._bass(self.through(coming, gains))
         share = direct[:, None]
         gain = 1 / np.sqrt(share**2 + (1 - share**2) / self._makeup**2)
         return gain * (through + share * (sound - through))

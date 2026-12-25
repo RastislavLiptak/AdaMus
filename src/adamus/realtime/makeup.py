@@ -1,16 +1,14 @@
 """The makeup gains of the music at rest: what its effects took of its loudness is given back, and
-its bass steps back from there by as much in every song.
+it steps back from there by as much in every song, its bass further.
 
 First the bed through its effects is raised to be as loud as without them, as ITU-R BS.1770 weighs
-loudness (the power of each channel K-weighted, added, over the whole song without gating). Its high
-frequencies gone, raising it alone would make it boom, so its low end, under LOW_END_HZ, is held to
-the share of the loudness it has in REFERENCE, the lighter effects at rest whose balance was picked
-in blind listening (2026-12-06, three songs of three); its bass, under BASS_HZ, is never raised over
-the bass of the whole song, nor its peak over the song's.
+loudness (the power of each channel K-weighted, added, over the whole song without gating); its
+bass, under BASS_HZ, is never raised over the bass of the whole song, nor its peak over the song's.
 
-Then its bass goes BASS_STEP_BACK_DB down. Rest is so 6 to 10 LU quieter than focus in the songs of
-the library, 7 in most, 4 to 7 of them as fewer stems play, and its bass 3.5 to 8 dB under that of
-the song. All of it 2 dB further down, the music coming back in focus startled (2026-12-22).
+Then all of it goes STEP_BACK_DB down, and its bass BASS_STEP_BACK_DB further. Rest is so 8 to 12 LU
+quieter than focus in the songs of the library, 4 to 7 of them as fewer stems play, and its bass 5.5
+to 11 dB under that of the song. The step back of it all startled as focus came back over a beat
+(2026-12-22); the owner asked for it again once focus came in over two (2026-12-25).
 """
 
 from collections.abc import Iterator
@@ -20,37 +18,28 @@ import numpy as np
 from numpy.polynomial.polynomial import polyval
 
 from adamus.realtime.filters import Filter, FilterChain, amplitude
-from adamus.realtime.occlusion import PARTITIONS_HZ, partition
-from adamus.realtime.presence import presence_cut
 from adamus.song_analysis import k_filters
 from adamus.song_library import FULL_SCALE
 
-LOW_END_HZ = 400.0  # the low end of the bed, as its share of the loudness is measured
-HOLD_HZ = 300.0  # where the shelf that holds it is half-way
-HOLDS_DB = range(-30, 1)  # how far it may be held; between them it is interpolated
 BASS_HZ = 150.0  # the bass of the bed, its kick in it (the octaves of 63 and 125 Hz), lies under
 SPLIT_ORDER = 4  # of the Linkwitz-Riley low pass that tells what lies under a frequency
-BASS_STEP_BACK_DB = 4.0
-REFERENCE = (8.0, 0.7)  # the depth (dB) and the Q of its presence cut; it had one partition
+STEP_BACK_DB = 2.0
+BASS_STEP_BACK_DB = 4.0  # further than the rest of the bed
 PIECE = 2**18  # frames of a song worked on at once: whole, its stems as floats fill the memory
 
 
 class MakeupGains(NamedTuple):
-    """How much the bed of a song is raised at rest: over its low end, its low end and its bass."""
+    """How much the bed of a song is raised at rest: over its bass, and its bass."""
 
     makeup: float
-    low_end: float
     bass: float
 
-    def shelves(self, rate: int) -> list[Filter]:
-        """At ``rate``: what scales the low end and the bass against the rest of the bed."""
-        return [
-            low_shelf(rate, HOLD_HZ, self.low_end / self.makeup),
-            low_shelf(rate, BASS_HZ, self.bass / self.low_end),
-        ]
+    def bass_shelf(self, rate: int) -> Filter:
+        """At ``rate``: what scales the bass against the rest of the bed."""
+        return low_shelf(rate, BASS_HZ, self.bass / self.makeup)
 
 
-NO_MAKEUP = MakeupGains(1.0, 1.0, 1.0)
+NO_MAKEUP = MakeupGains(1.0, 1.0)
 
 
 def makeup_gains(
@@ -65,42 +54,17 @@ def makeup_gains(
     song, bed, raised = map(
         power_spectrum, (played(stems, whole), played(stems, rest), pieces_of(through))
     )
-    hold = low_end_hold(bed, raised, rate)
-    raised = raised * response(rate, low_shelf(rate, HOLD_HZ, hold))
     heard, bass = response(rate, *k_filters(rate)), under(BASS_HZ, rate)
     makeup = np.sqrt(np.sum(bed * heard) / np.sum(raised * heard))
     headroom = np.sqrt(np.sum(song * bass) / np.sum(raised * bass))  # up to the bass of the song
-    matched = MakeupGains(makeup, makeup * hold, min(makeup, headroom) * hold)
-    shelves = FilterChain(matched.shelves(rate))
-    peak = makeup * peak_of(shelves(piece) for piece in pieces_of(through))
+    matched = MakeupGains(makeup, min(makeup, headroom))
+    shelf = FilterChain([matched.bass_shelf(rate)])
+    peak = makeup * peak_of(shelf(piece) for piece in pieces_of(through))
     down = min(1.0, peak_of(played(stems, whole)) / peak)
     return MakeupGains(
-        float(matched.makeup * down),
-        float(matched.low_end * down),
-        float(matched.bass * down * amplitude(-BASS_STEP_BACK_DB)),
+        float(matched.makeup * down * amplitude(-STEP_BACK_DB)),
+        float(matched.bass * down * amplitude(-STEP_BACK_DB - BASS_STEP_BACK_DB)),
     )
-
-
-def low_end_hold(bed: np.ndarray, through: np.ndarray, rate: int) -> float:
-    """What the low end of the bed ``through`` its effects is scaled by to have at most the share
-    of the loudness it has in REFERENCE, ``bed`` being that bed without effects (power_spectrum of
-    each)."""
-    heard, low_end = response(rate, *k_filters(rate)), under(LOW_END_HZ, rate)
-
-    def share(power: np.ndarray) -> float:
-        return float(np.sum(power * heard * low_end) / np.sum(power * heard))
-
-    shares = [
-        share(through * response(rate, low_shelf(rate, HOLD_HZ, amplitude(hold_db))))
-        for hold_db in HOLDS_DB
-    ]  # rising with the hold
-    most = share(bed * response(rate, *reference(rate)))
-    return amplitude(float(np.interp(most, shares, HOLDS_DB)))
-
-
-def reference(rate: int) -> list[Filter]:
-    """REFERENCE at ``rate``: a shallower presence cut, and the first partition alone."""
-    return [presence_cut(rate, *REFERENCE), partition(rate, PARTITIONS_HZ[0])]
 
 
 def low_shelf(rate: int, hz: float, gain: float) -> Filter:

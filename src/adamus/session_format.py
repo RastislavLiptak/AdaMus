@@ -74,7 +74,6 @@ class EventFields(TypedDict, total=False):
     dropouts: int  # MUSIC_END: blocks the output played before they were ready
     rest: dict[str, float]  # MUSIC_START: how loud the stems its song plays at rest play there
     makeup: float  # MUSIC_START: how much its bed is raised at rest (realtime.makeup)
-    low_end: float  # MUSIC_START: how much the low end of its bed is raised at rest
     bass: float  # MUSIC_START: how much the bass of its bed is raised at rest
     effects: list[str]  # MUSIC_START: the effects it goes through at rest, in their order
     where: str  # ERROR
@@ -90,8 +89,8 @@ class Event(EventFields):
 
 
 # What the music did, as adamus.log says: it started, its instruments switched state, its vocals
-# followed, its instruments followed after a break of its bed they played through at rest, or its
-# song jumped to another beat (realtime.conductor).
+# followed, its instruments followed over the last beat of a break of its bed they played through at
+# rest, or its song jumped to another beat (realtime.conductor).
 START, SWITCH, VOCALS_CHANGE, JUMP = "start", "switch", "vocals", "jump"
 INSTRUMENTS_CHANGE = "instruments"
 MUSIC_STARTS = c.REST  # the state the music follows until it is told another
