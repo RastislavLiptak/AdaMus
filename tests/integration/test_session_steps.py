@@ -9,7 +9,7 @@ from brainflow.data_filter import DataFilter
 
 from adamus import constants as c
 from adamus.detection.focus_control import focus_of, next_level
-from adamus.detection.focus_detector import Detector, load_models
+from adamus.detection.focus_detector import Detector, load_focus_models
 from adamus.detection.signal_processing import design_filters
 from adamus.detection.signal_processing import process as process_some
 from adamus.errors import AdamusError
@@ -180,7 +180,7 @@ class TestSteps:
         assert all(tick["valid"] for tick in session.ticks)
         rows = matrix[DETECTOR_ROWS].copy()
         rows[missing] = 0.0
-        expected = scores_over(rows, session.ticks, load_models(), present)
+        expected = scores_over(rows, session.ticks, load_focus_models(), present)
         assert [t["score"] for t in session.ticks] == pytest.approx(expected, rel=1e-4, abs=1e-6)
 
     def test_source_without_any_electrode_of_the_detector_cannot_run_a_session(self, tmp_path):
@@ -210,7 +210,7 @@ class TestControl:
     def test_scores_are_those_of_the_detector_over_the_raw_file(self, control):
         """The record alone gives the scores again: raw.csv and the model copy."""
         raw = raw_of(control)
-        models = load_models(control.directory / c.FOCUS_MODEL_FILE)
+        models = load_focus_models(control.directory / c.FOCUS_MODEL_FILE)
         expected = scores_over(raw[DETECTOR_ROWS], control.ticks, models)
         assert [t["score"] for t in control.ticks] == pytest.approx(expected, rel=1e-4, abs=1e-6)
 

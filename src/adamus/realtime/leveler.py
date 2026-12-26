@@ -16,7 +16,7 @@ import numba
 import numpy as np
 
 from adamus.realtime.filters import amplitude
-from adamus.song_analysis import FLOOR
+from adamus.song_analysis import POWER_FLOOR
 from adamus.song_library import CHANNELS
 
 AMOUNT = 0.7  # 0 leaves the stem as it is, 1 holds it wholly at its running level
@@ -38,7 +38,8 @@ class Leveler:
         self._smoothing = np.exp(
             -1 / (np.array([ATTACK_S, RELEASE_S, AVERAGE_S, DOWN_S, UP_S]) * rate)
         )
-        self._state = np.tile([FLOOR, FLOOR, 1.0], (stems, 1))  # level now, running level, gain
+        # of each stem: its level now, its running level, its gain
+        self._state = np.tile([POWER_FLOOR, POWER_FLOOR, 1.0], (stems, 1))
         self._waiting = np.zeros((stems, self.latency, CHANNELS))
 
     def __call__(self, sound: np.ndarray) -> np.ndarray:
@@ -57,7 +58,7 @@ def leveler_gain(power: np.ndarray, smoothing: np.ndarray, state: np.ndarray) ->
     for stem in range(power.shape[0]):
         now, running, gain = state[stem]
         for frame in range(power.shape[1]):
-            heard = power[stem, frame] + FLOOR
+            heard = power[stem, frame] + POWER_FLOOR
             keep = attack if heard > now else release
             now = keep * now + (1 - keep) * heard
             running = average * running + (1 - average) * heard

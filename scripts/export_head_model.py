@@ -17,6 +17,7 @@ the head, and given the way the skin faces there, so that a dot drawn there lies
 
 import csv
 import json
+from importlib.metadata import distribution
 from importlib.resources import files
 from pathlib import Path
 
@@ -81,6 +82,7 @@ def main() -> None:
         ]
     model = {
         "source": f"MNE-Python {mne.__version__}: {HEAD.name}, {POSITIONS.name}",
+        "license": distribution("mne").read_text("licenses/LICENSE.txt"),  # which it asks for
         "vertices": [round(float(v), DECIMALS) for v in points.ravel()],
         "triangles": [int(i) for i in triangles.ravel()],
         "places": places,  # each: where on the skin, then the way the skin faces there

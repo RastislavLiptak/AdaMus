@@ -5,7 +5,7 @@ from pathlib import Path
 
 from adamus import constants as c
 from adamus import datasets
-from adamus.config import INVALID, Board, Config, parse_config
+from adamus.config import INVALID_CONFIGURATION, Board, Config, parse_config
 from adamus.errors import AdamusError
 from adamus.realtime.eeg_source import electrodes_of_headset
 
@@ -33,7 +33,7 @@ def session_config(config: Config, recording: Path | None) -> Config:
         return parse_config({**config.raw, "protocol": datasets.protocol_of(recording)})
     except AdamusError as problem:  # only the protocol differs from a configuration that loaded
         heading = f"{recording / c.FILE_DATASET_PROTOCOL}: the recording cannot be played:"
-        lines = [line for line in problem.args if line != INVALID]
+        lines = [line for line in problem.args if line != INVALID_CONFIGURATION]
         raise AdamusError(heading, *lines) from problem
 
 

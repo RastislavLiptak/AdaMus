@@ -19,7 +19,7 @@ import numpy as np
 from adamus import constants as c
 from adamus.config import Config
 from adamus.detection.focus_control import Controller
-from adamus.detection.focus_detector import Detector, load_models
+from adamus.detection.focus_detector import Detector, load_focus_models
 from adamus.detection.signal_processing import Steps, design_filters, process
 from adamus.errors import AdamusError
 from adamus.protocol import block_spans
@@ -163,7 +163,7 @@ class Session:
         if not self._electrodes:
             needed = ", ".join(c.DETECTOR_ELECTRODES)
             raise AdamusError(f"the source has none of the detector's electrodes {needed}")
-        self._models = load_models()
+        self._models = load_focus_models()
         detector = Detector(
             self._models.by_electrodes[self._electrodes], c.PRIOR_STEPS, c.MEMORY_STEPS
         )

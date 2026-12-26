@@ -124,7 +124,7 @@ class FocusModels:
     raw: dict[str, Any]  # what the file holds, as it was read
 
 
-def load_models(path: Path | None = None) -> FocusModels:
+def load_focus_models(path: Path | None = None) -> FocusModels:
     """Read the models and check that they fit the detector of this program."""
     path = c.FOCUS_MODEL_PATH if path is None else Path(path)
     try:

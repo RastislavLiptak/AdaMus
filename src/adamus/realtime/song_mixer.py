@@ -9,31 +9,48 @@ switch back during a move goes back smoothly; the way on is planned anew from th
 What rings on over that beat goes out as long as it rings (ringing), not across a jump, which goes
 to other notes. What comes in rises on a raised cosine, gently at first: on an equal-power curve
 (its power goes in a straight line), the steepest at its start, focus was heard to come in with a
-kick (2026-12-22). What goes out falls on the equal-power curve. Where the conductor carries the
-band through a break of the bed at rest, the instruments stay as in focus until its last beat and go
-out over that one: going out over the beat after it, they began the part it leads to, and a drum
-heard for that beat alone was taken for a fault (Scream & Shout, 2026-12-23). The music begins from
-silence, rising over RISE_S.
+kick (2026-12-22). What goes out falls on the equal-power curve, the vocals on theirs. Where the
+conductor carries the band through a break of the bed at rest, the instruments stay as in focus
+until its last beat and go out over that one: going out over the beat after it, they began the part
+it leads to, and a drum heard for that beat alone was taken for a fault (Scream & Shout,
+2026-12-23). The music begins from silence, rising over RISE_S.
 
 At a switch to focus the vocals come in at once with the instruments, as fast, in the middle of a
 line if one is sung: the owner asked for it on the sessions of 2026-12-08, picked it blind (page 1
 k2) and heard the music without them 3.2 s as a fault (page 9 w3). After a jump they come in where a
 line begins within LINE_WAIT_S, just before it, else at the next gap between words, never within a
-word. They go out in a pause between phrases within OUT_WAIT_S, over VOCAL_FADE_S at most, or with
-none so near fade over SLOW_FADE_S from the beat instead; a change still waiting for its pause is
-called off, or planned anew, when what they are to play changes meanwhile. Where the rest falls
-silent before they are out, for song_map.BREAK_S at most, a break the song may have its vocals sing
-alone (Winner at 0:54.9), they sing into it and go out in the pause nearest its end: the first after
-it, or a breath closer to it that begins NEAR_END_S before it at most. The music gone silent just
-after the switch was heard as cut off, while further into rest the break is the song's own
-(2026-12-05); the vocals sung on for seconds after it were heard as too long, and out in the breath
-before its end was picked blind (2026-12-24). Breaks less than BREAKS_APART_S apart are one, a
-stop-time whose hits alone are too little (Black or White at 2:02), of STOP_TIME_S at most. Where
-they pause before it, they are out before it. Every jump cuts them, as what is sung around it is not
-alike, but the seam of a song whose vocals repeat across it too (song_map), where they sing on: they
-go out at the end of their line before it within MAX_WAIT_S, as a sentence ends, else at the last
-gap between words, or fade out over the SLOW_FADE_S before it where there is none, and come back
-after it.
+word. A change still waiting for its pause is called off, or planned anew, when what they are to
+play changes meanwhile.
+
+At a switch to rest the vocals finish what they sing and begin nothing new. They go out in a pause
+between phrases within OUT_WAIT_S, over VOCAL_FADE_S at most. With none so near, the next line
+following too closely, they go out by the first end of a line within it (line_ends), fading over the
+SLOW_FADE_S before it on their own curve (VocalMove). In blind tests (2026-12-25) the end of a line
+was picked over fading from the beat at 8 places of 11, the first end over the surest at 3 of 5, one
+even, and this curve over a cut at the end at 5 of 6. Where no end is sure, or they were still
+coming in, they fade over SLOW_FADE_S from the beat.
+
+Where the music of the rest stops meanwhile, for song_map.BREAK_S at most, a break the song may have
+its vocals sing alone (Winner at 0:54.9), they sing through it and go out as near its end: in the
+first pause after it, in a breath closer to it that begins NEAR_END_S before it at most, with none
+at the end of a line as near, or by the end of the line after it. The music gone silent just after
+the switch was heard as cut off, while further into rest the break is the song's own (2026-12-05);
+the vocals sung on for seconds after it were heard as too long, and out in the breath before its end
+was picked blind (2026-12-24). Stops less than BREAKS_APART_S apart are one, a stop-time whose hits
+alone are too little (Black or White at 2:02), of STOP_TIME_S at most. Where the vocals pause first
+they are out before it, and only a silence of every stem of the rest (song_analysis.rest_silences)
+counts: led through a shorter stop they began a new phrase, heard as a fault (Scream & Shout at
+1:25.7). Where they do not pause, a short stop counts too (song_analysis.stops_of), begun before
+they are out, or NEAR_STOP_S after the end of their line at most: singing through it was picked at
+three such places of four, and at the fourth once they ended with the line that ends in the stop
+(Beat It at 3:51) and began no other (2026-12-26). Where no end of a line is sure they are not led
+on to a stop still to come: they sang a new line up to it, picked against the fade once of three
+times (If You Want Blood at 3:18).
+
+Every jump cuts them, as what is sung around it is not alike, but the seam of a song whose vocals
+repeat across it too (song_map), where they sing on: they go out at the end of their line before it
+within MAX_WAIT_S, as a sentence ends, else at the last gap between words, or fade out over the
+SLOW_FADE_S before it where there is none, and come back after it.
 
 Where the music jumps, the beat it leaves fades out and the one it goes to fades in over the
 JUMP_FADE_S before it, each as much as the other is not, so that nothing is cut; what is joined
@@ -45,10 +62,10 @@ At rest the music goes through its effects at rest (realtime.rest_effects), in f
 They lift as the instruments come in, the direct path rising on their curve, so that the music is
 clear as soon as they are heard; they set in over SET_IN_S from the beat they leave at, no faster,
 the share through them rising on the equal-power curve (Share), so that the high frequencies fall
-from the beat on, evenly in decibels, and vocals still singing on to their pause sink into the music
-with them. They turn from wherever they are, as the gains do. How far they are in is recorded. They
-hear the song a little ahead of the output, on the way it is planned to go on: no further than into
-the beat after the one that plays, which no switch changes.
+from the beat on, evenly in decibels, and vocals still singing on sink into the music with them.
+They turn from wherever they are, as the gains do. How far they are in is recorded. They hear the
+song a little ahead of the output, on the way it is planned to go on: no further than into the beat
+after the one that plays, which no switch changes.
 
 It is driven by the output: each call renders the next frames, of any number, the same audio
 whatever they are cut into; it measures each stem as it played it (session_format.METER), where in
@@ -64,6 +81,7 @@ from typing import NamedTuple
 import numpy as np
 
 from adamus import constants as c
+from adamus.realtime import makeup
 from adamus.realtime.conductor import Conductor, Place
 from adamus.realtime.rest_effects import RestEffects, direct_in
 from adamus.realtime.ringing import rings_on
@@ -77,7 +95,7 @@ from adamus.session_format import (
     SWITCH,
     VOCALS_CHANGE,
 )
-from adamus.song_analysis import Analysis, breaths_of, rest_of, rest_silences
+from adamus.song_analysis import Analysis, breaths_of, rest_of, rest_silences, stops_of
 from adamus.song_library import CHANNELS, FULL_SCALE, sound_of
 from adamus.song_map import BREAK_S, SongMap
 from adamus.stems import VOICE, gain_of
@@ -87,25 +105,30 @@ from adamus.stems import VOICE, gain_of
 COME_IN_BEATS = 2
 RISE_S = 1.0  # none was heard as a fault, 2 s as no different (blind, 2026-12-24)
 VOCAL_FADE_S = 0.1
+LINE_END_LEAST_S = 0.15  # a line that ends sooner after the switch is over: the next is sung
 LINE_WAIT_S = 3.0
 LEAD_S = 0.05  # the vocals are in this long before the line or the word they come in at
 # The vocals finish their line where it ends within OUT_WAIT_S: one sung on for seconds, or cut off
 # at a breath within it, was heard as a fault (2026-12-01); the rest of the music tells the state
-# at once. Where no line ends so near (half of the time in the songs of the library,
-# song_analysis) they fade slowly instead. They go out before a jump within MAX_WAIT_S.
+# at once. They go out before a jump within MAX_WAIT_S.
 MAX_WAIT_S = 8.0
 OUT_WAIT_S = 3.0
 SLOW_FADE_S = 2.0  # 3 s was heard as singing on, a dB-even 1.5 s as worse (2026-12-01)
-NEAR_END_S = 0.8  # a breath that begins so near the end of a break of the bed is taken
-BREAKS_APART_S = 1.0  # the bed heard between two breaks for less is not back
-STOP_TIME_S = 4.0  # breaks and the hits between them are one only as long as this
+# The music stopping so soon after the line the vocals end is heard as a hole: at the places tried,
+# 1.1 s after it at most.
+NEAR_STOP_S = 1.25
+NEAR_END_S = 0.8  # a breath, or the end of a line, so near the end of a stop is taken
+BREAKS_APART_S = 1.0  # the bed heard between two stops for less is not back
+STOP_TIME_S = 4.0  # stops and the hits between them are one only as long as this
 # The longest the music takes to change where it does not wait for a pause; the effects at rest set
 # in over it, no faster than the instruments leave, but not so slow that rest would be heard as
 # focus.
 SET_IN_S = SLOW_FADE_S
 LOW, HIGH, GAIN = (METER.index(column) for column in ("low", "high", "gain"))
 JUMP_FADE_S = 0.02  # long enough not to click, short enough to end before the beat sounds
-AHEAD_S = MAX_WAIT_S + SLOW_FADE_S
+# The way ahead is known up to a jump the vocals go out before, and to their last way out: a line
+# ending, a stop begun after it and what ends after the stop, each as late as it may.
+AHEAD_S = max(MAX_WAIT_S + SLOW_FADE_S, 2 * (OUT_WAIT_S + VOCAL_FADE_S) + NEAR_STOP_S + STOP_TIME_S)
 
 
 @dataclass(frozen=True)
@@ -133,7 +156,7 @@ class Measured(NamedTuple):
 @dataclass(frozen=True)
 class Move:
     """A gain going from ``start`` to ``end`` over ``length`` frames of the output from frame
-    ``begin`` of it, up on a raised cosine and down on an equal-power curve; before it ``start``,
+    ``begin`` of it, up on a raised cosine and down on its ``falling`` curve; before it ``start``,
     after it ``end``."""
 
     begin: int
@@ -143,8 +166,12 @@ class Move:
 
     def at(self, frames: np.ndarray | int) -> np.ndarray:
         x = self.gone(frames)
-        if self.end > self.start:
+        if self.end >= self.start:
             return self.end - (self.end - self.start) * (1 + np.cos(np.pi * x)) / 2
+        return self.falling(x)
+
+    def falling(self, x: np.ndarray) -> np.ndarray:
+        """The gain ``x`` of the way down, 0 to 1: on the equal-power curve."""
         return equal_power(self.start, self.end, x)
 
     def gone(self, frames: np.ndarray | int) -> np.ndarray:
@@ -152,15 +179,22 @@ class Move:
         return np.clip((frames - self.begin) / self.length, 0.0, 1.0)
 
 
+class VocalMove(Move):
+    """The vocals' gain: down on a quarter of a cosine, as loud as they were at first and then
+    faster and faster in decibels, so that they sink into the music before the line is over."""
+
+    def falling(self, x: np.ndarray) -> np.ndarray:
+        # the sine of what is left is exactly 0 at the end, where the cosine is not
+        return self.end + (self.start - self.end) * np.sin(np.pi / 2 * (1 - x))
+
+
 class Share(Move):
     """The share of the music heard on the direct path (realtime.rest_effects) going from ``start``
     to ``end``: rising as the instruments do, as the effects at rest lift; as they set in, the share
     through them, the rest of it, rises on the equal-power curve."""
 
-    def at(self, frames: np.ndarray | int) -> np.ndarray:
-        if self.end >= self.start:
-            return super().at(frames)
-        return 1 - equal_power(1 - self.start, 1 - self.end, self.gone(frames))
+    def falling(self, x: np.ndarray) -> np.ndarray:
+        return 1 - equal_power(1 - self.start, 1 - self.end, x)
 
 
 class Mixer:
@@ -179,12 +213,16 @@ class Mixer:
         self._beats = np.minimum(np.round(np.array(analysis.beats) * rate).astype(int), frames)
         self._pauses = frames_of(analysis.pauses, rate)  # the vocals change in these
         self._gaps = frames_of(analysis.gaps, rate)  # and go out in these before a cut
-        self._breaks = frames_of(breaks_of(analysis), rate)  # and going out sing into these
-        self._breaths = frames_of(
-            breaths_of(stems[VOICE].mean(axis=1) / FULL_SCALE, rate) if VOICE in stems else [], rate
-        )  # and go out in these near their ends: found here, as the analyses kept do not tell them
-        self._fade = max(1, round(JUMP_FADE_S * rate))  # frames
+        self._line_ends = frames_of(analysis.line_ends, rate)  # and by these at rest
+        self._fade = max(1, self._frames(JUMP_FADE_S))
         self.rest = rest_of(analysis)  # how loud the stems of its bed play at rest
+        bed = np.concatenate([piece.mean(axis=1) for piece in makeup.played(stems, self.rest)])
+        # Going out at rest they sing through these: silences of every stem of the rest where they
+        # pause near, shorter stops of its bed too where they do not.
+        self._breaks = frames_of(breaks_of(rest_silences(analysis)), rate)
+        self._stops = frames_of(breaks_of(stops_of(bed, rate)), rate)  # as loud as it plays here
+        breaths = breaths_of(stems[VOICE].mean(axis=1) / FULL_SCALE, rate) if VOICE in stems else []
+        self._breaths = frames_of(breaths, rate)  # and go out in these too near its end
         self._map = song_map
         self._conductor = Conductor(song_map)
         self._landings: dict[tuple[int, int], int] = {}  # frame each jump lands on, once found
@@ -193,9 +231,11 @@ class Mixer:
         self._at = int(self._beats[self._route[0].beat])  # the next frame of the song to play
         self._carrying = False  # the band plays through a break of the bed at rest
         self._rendered = 0  # frames
-        rise = round(RISE_S * rate)
-        self._moves = {
-            name: Move(0, rise, 0.0, gain_of(name, MUSIC_STARTS, self.rest)) for name in stems
+        self._moves: dict[str, Move] = {
+            name: (VocalMove if name == VOICE else Move)(
+                0, self._frames(RISE_S), 0.0, gain_of(name, MUSIC_STARTS, self.rest)
+            )
+            for name in stems
         }
         self._direct = Share(0, 1, direct_in(MUSIC_STARTS), direct_in(MUSIC_STARTS))
         self._vocals_due: tuple[int, int, float] | None = None  # output frame, length, gain
@@ -237,6 +277,9 @@ class Mixer:
         self._played = []
         return Measured(*self._meter.taken(), played)
 
+    def _frames(self, seconds: float) -> int:
+        return round(seconds * self._rate)
+
     # --- the way through the song ---------------------------------------------------------
 
     def _end(self, beat: int) -> int:
@@ -254,14 +297,14 @@ class Mixer:
                 cut / self._rate, self._map.bar_at(before.beat + 1),
                 grid / self._rate, self._map.bar_at(place.beat),
             )  # fmt: skip
-            self._landings[key] = max(0, round((grid / self._rate + shift) * self._rate))
+            self._landings[key] = max(0, self._frames(grid / self._rate + shift))
         return self._landings[key]
 
     def _plan(self) -> None:
         """The way on, at least AHEAD_S and COME_IN_BEATS beyond the beat that plays: the effects
         at rest hear into the first of them, which sounds as what follows it lets it."""
         ahead = sum(length for *_, length in self._pieces())
-        wanted = round(AHEAD_S * self._rate)
+        wanted = self._frames(AHEAD_S)
         for _ in range(wanted):  # a beat lasts a frame at least, so these are enough
             if ahead >= wanted and len(self._route) > COME_IN_BEATS:
                 return
@@ -355,7 +398,7 @@ class Mixer:
 
     def _on_beat(self, switched: bool) -> None:
         """What the instruments are to play, the state ``switched`` at this beat or not, moves
-        them from this beat on, and the vocals follow at their next pause."""
+        them from this beat on, and the vocals follow (_plan_vocals)."""
         wanted = self._route[0].state
         carrying = self._route[1].carrying_to is not None  # at rest only, until its last beat
         if self._carrying and not carrying and wanted != c.FOCUS:
@@ -373,7 +416,7 @@ class Mixer:
             self._move(name, gain, frames)
         direct = direct_in(wanted)
         if direct != self._direct.end:
-            frames = coming if direct > self._direct.end else round(SET_IN_S * self._rate)
+            frames = coming if direct > self._direct.end else self._frames(SET_IN_S)
             self._direct = toward(self._direct, direct, self._rendered, frames)
         if VOICE in self._stems:
             self._plan_vocals(gain_of(VOICE, wanted, self.rest), switched)
@@ -384,7 +427,7 @@ class Mixer:
         rings = rings_on(self._stems[name][self._at :], self._rate, self._lasts(1) / self._rate)
         route = enumerate(itertools.pairwise(self._route), start=1)
         to_jump = (beats for beats, (left, right) in route if right.beat != left.beat + 1)
-        return min(round(rings * self._rate), self._lasts(next(to_jump, len(self._route))))
+        return min(self._frames(rings), self._lasts(next(to_jump, len(self._route))))
 
     def _plan_vocals(self, gain: float, switched: bool) -> None:
         """Have the vocals go to ``gain`` (see above), the state ``switched`` at this beat, and out
@@ -402,73 +445,85 @@ class Mixer:
         if move.end == gain:
             cut = self._cut_ahead()
             if cut is not None and move.at(cut) > 0:  # they would sing across it
-                self._out_before(cut, self._vocals_fading())
+                self._out_before(cut)
         elif gain > 0:
             self._come_in(gain, switched)
         else:
             self._go_out()
 
-    def _vocals_fading(self) -> bool:
-        """Whether the vocals are on their way out over more than a change within a pause takes."""
-        move, quick = self._moves[VOICE], round(VOCAL_FADE_S * self._rate)
-        on_the_way = self._rendered < move.begin + move.length
-        return on_the_way and move.end < move.start and move.length > quick
-
     def _go_out(self) -> None:
-        """The vocals out in the next pause within OUT_WAIT_S, else fading from the beat, and out
-        before a jump where it comes first; where the rest falls silent in a break before they
-        would be out, in the pause nearest its end, else fading from there."""
-        cut = self._cut_ahead()  # coming in or in, they never fade slowly (_vocals_at)
-        begin = self._rendered
+        """The vocals out in the next pause within OUT_WAIT_S, or with none so near by the end of
+        the line they sing, else fading from the beat, and out before a jump where it comes first;
+        where the music stops before that, or soon after the end of the line, they sing through it
+        and go out as near its end."""
+        begin, slow_fade = self._rendered, self._frames(SLOW_FADE_S)
         pause = self._pause_after(begin)
-        silent_until = self._silent_until(pause)
-        if silent_until is not None:
-            begin = silent_until
-            pause = self._pause_nearest(begin)
-        fade = round(SLOW_FADE_S * self._rate)
-        if pause is None:
-            if cut is not None and begin + fade > cut:
-                self._out_before(cut, False)
-            elif begin > self._rendered:
-                self._vocals_due = (begin, fade, 0.0)
-            else:
-                self._change_vocals(fade, 0.0)
-        elif cut is not None and pause[0] > cut:
-            self._out_before(cut, False)
+        if pause is not None:
+            stops, reach = self._breaks, pause[0] + self._frames(VOCAL_FADE_S)
         else:
+            line = self._line_over(begin)
+            reach = begin + slow_fade if line is None else line + self._frames(NEAR_STOP_S)
+            stops = self._stops
+        stop = next(iter(self._ahead(stops)), None)
+        if stop is not None and stop[0] < reach:
+            begin = stop[1]
+            pause = self._pause_nearest(begin)
+        out = self._line_over(begin) if pause is None else pause[0]
+        if out is None:
+            out = begin + slow_fade
+        cut = self._cut_ahead()
+        if cut is not None and out > cut:
+            self._out_before(cut)
+        elif pause is not None:
             self._vocals_at(pause, 0.0)
+        else:
+            self._vocals_out_by(out, begin)
+
+    def _line_over(self, begin: int) -> int | None:
+        """Where in the output vocals singing at frame ``begin`` of it are to be out where they do
+        not pause: just after the first line that ends within OUT_WAIT_S, before the next begins;
+        None where none is sure to, or they are still coming in then: they sing no line yet."""
+        coming = self._moves[VOICE]
+        if begin < coming.begin + coming.length:
+            return None
+        first, last = begin + self._frames(LINE_END_LEAST_S), begin + self._frames(OUT_WAIT_S)
+        for end, following in self._ahead(self._line_ends):
+            if first <= end <= last:
+                return min(end + self._frames(VOCAL_FADE_S), following)
+        return None
+
+    def _vocals_out_by(self, out: int, earliest: int) -> None:
+        """The vocals fading out over the SLOW_FADE_S to frame ``out`` of the output, or from
+        ``earliest`` where it is nearer."""
+        begin = max(earliest, out - self._frames(SLOW_FADE_S))
+        self._vocals_from(begin, out - begin, 0.0)
 
     def _pause_after(self, begin: int) -> tuple[int, int] | None:
         """The pause of the vocals ahead they are in at frame ``begin`` of the output, or the
         next within OUT_WAIT_S of it, from there on; None where there is none."""
-        reach = begin + OUT_WAIT_S * self._rate
+        reach = begin + self._frames(OUT_WAIT_S)
         pauses = self._ahead(self._pauses)
         return next(((max(a, begin), b) for a, b in pauses if b > begin and a <= reach), None)
 
     def _pause_nearest(self, end: int) -> tuple[int, int] | None:
         """The pause of the vocals nearest ``end`` (a frame of the output): the first after it
         (_pause_after), or a breath that began closer before it, NEAR_END_S at most, the one they
-        are in now too."""
+        are in now too; with no such breath, the end of a line that near, from as long before the
+        next as they take to fade."""
         after = self._pause_after(end)
-        reach = NEAR_END_S * self._rate
+        reach = self._frames(NEAR_END_S)
         if after is not None:
             reach = min(reach, after[0] - end)
-        begun = next((self._at - a for a, b in self._breaths if a <= self._at < b), 0)
-        breaths = [
-            (a, b) for a, b in self._ahead(self._breaths)
-            if a < end and end - a + (begun if a == self._rendered else 0) <= reach
-        ]  # fmt: skip
-        return breaths[-1] if breaths else after
-
-    def _silent_until(self, pause: tuple[int, int] | None) -> int | None:
-        """The end of the break the vocals going out sing into: the first ahead, where it begins
-        before they would be out, in ``pause`` or faded from now; None where there is none so
-        near."""
-        out = self._rendered + round(SLOW_FADE_S * self._rate)
-        if pause is not None:
-            out = pause[0] + round(VOCAL_FADE_S * self._rate)
-        breaks = self._ahead(self._breaks)
-        return breaks[0][1] if breaks and breaks[0][0] < out else None
+        for stretches in (self._breaths, self._line_ends):
+            begun = next((self._at - a for a, b in stretches if a <= self._at < b), 0)
+            before = [
+                (a, b) for a, b in self._ahead(stretches)
+                if a < end and end - a + (begun if a == self._rendered else 0) <= reach
+            ]  # fmt: skip
+            if before:
+                begin, over = before[-1]
+                return min(begin, over - self._frames(VOCAL_FADE_S)), over
+        return after
 
     def _come_in(self, gain: float, switched: bool) -> None:
         """The vocals in at ``gain``: over COME_IN_BEATS where the state has ``switched``, else
@@ -478,9 +533,9 @@ class Mixer:
         if switched:
             self._change_vocals(self._lasts(COME_IN_BEATS), gain)
             return
-        cut, sung = self._cut_ahead(), OUT_WAIT_S * self._rate
-        lead = round((VOCAL_FADE_S + LEAD_S) * self._rate)
-        reach = self._rendered + LINE_WAIT_S * self._rate
+        cut, sung = self._cut_ahead(), self._frames(OUT_WAIT_S)
+        lead = self._frames(VOCAL_FADE_S + LEAD_S)
+        reach = self._rendered + self._frames(LINE_WAIT_S)
         lines = [line for line in self._ahead(self._pauses) if line[1] <= reach]
         gaps = self._ahead(self._gaps)
         for begin, end in [*lines, *gaps]:
@@ -488,25 +543,24 @@ class Mixer:
                 self._vocals_at((max(begin, end - lead), end), gain)
                 return
 
-    def _out_before(self, cut: int, fading: bool) -> None:
+    def _out_before(self, cut: int) -> None:
         """The vocals out before the jump whose fade begins at ``cut`` (a frame of the output): in
         the last pause between phrases before it, else the last gap between words, or fading out
-        by it where there is none, or as they fade already."""
+        by it where there is none."""
         for stretches in (self._pauses, self._gaps):
             before = [quiet for quiet in self._ahead(stretches) if quiet[0] <= cut]
-            if before and not fading:
+            if before:
                 self._vocals_at(before[-1], 0.0)
                 return
-        fade = round(SLOW_FADE_S * self._rate)
-        if cut - fade > self._rendered and not fading:
-            self._vocals_due = (cut - fade, fade, 0.0)
-        else:
-            self._change_vocals(cut - self._rendered, 0.0)
+        self._vocals_out_by(cut, self._rendered)
 
     def _vocals_at(self, pause: tuple[int, int], gain: float) -> None:
         """The vocals to ``gain`` in ``pause`` (frames of the output): at once if it has begun."""
         begin = max(pause[0], self._rendered)
-        frames = min(round(VOCAL_FADE_S * self._rate), pause[1] - begin)
+        self._vocals_from(begin, min(self._frames(VOCAL_FADE_S), pause[1] - begin), gain)
+
+    def _vocals_from(self, begin: int, frames: int, gain: float) -> None:
+        """The vocals to ``gain`` over ``frames`` from frame ``begin`` of the output on."""
         if begin == self._rendered:
             self._change_vocals(frames, gain)
         else:
@@ -532,7 +586,7 @@ class Mixer:
     def _cut_ahead(self) -> int | None:
         """Where in the output the first jump ahead within MAX_WAIT_S that cuts the vocals begins
         its fade; None when there is none."""
-        reach = self._rendered + MAX_WAIT_S * self._rate
+        reach = self._rendered + self._frames(MAX_WAIT_S)
         for (out, _, length), left, right in zip(
             self._pieces(), self._route, self._route[1:], strict=False
         ):
@@ -630,11 +684,11 @@ def toward[Moving: Move](move: Moving, end: float, at: int, frames: int) -> Movi
     return type(move)(at, max(frames, 1), float(move.at(at)), end)
 
 
-def breaks_of(analysis: Analysis) -> list[list[float]]:
-    """The breaks of the song ``analysis`` tells: where its rest falls silent for BREAK_S at most,
-    those less than BREAKS_APART_S apart as one, of STOP_TIME_S at most, each [start_s, end_s]."""
+def breaks_of(silences: list[list[float]]) -> list[list[float]]:
+    """The breaks among ``silences`` of the rest of a song, in order: those of BREAK_S at most,
+    less than BREAKS_APART_S apart as one, of STOP_TIME_S at most, each [start_s, end_s]."""
     breaks: list[list[float]] = []
-    for a, b in rest_silences(analysis):
+    for a, b in silences:
         if b - a > BREAK_S:
             continue
         if breaks and a - breaks[-1][1] < BREAKS_APART_S and b - breaks[-1][0] <= STOP_TIME_S:

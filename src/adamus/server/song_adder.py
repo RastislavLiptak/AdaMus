@@ -30,7 +30,7 @@ AFTER_SEPARATING = 0.055
 # to stays short of the end.
 UNFINISHED = 0.99
 BUSY = "A song is being added already."
-FAILED = "The song could not be added"
+NOT_ADDED = "The song could not be added"
 
 log = logging.getLogger(__name__)
 
@@ -172,7 +172,7 @@ class SongAdder:
             problem = str(refused)
         except Exception as failure:  # noqa: BLE001 - whatever else stops it is said, and logged
             log.exception("a song could not be added")
-            problem = f"{FAILED}: {failure}"
+            problem = f"{NOT_ADDED}: {failure}"
         if draft is not None and cancel.is_set():  # cancelled as it ended: nothing is kept
             self._library.discard(draft.id)
             draft = None

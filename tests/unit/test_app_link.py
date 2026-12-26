@@ -38,7 +38,7 @@ def test_the_checklist_is_one_line_and_a_failed_check_says_how_to_fix_it():
         Check(checks.CONFIGURATION, checks.PASSED, "config.yaml"),
         Check(checks.STORAGE, checks.FAILED, "read-only"),
         Check(checks.FOCUS_DETECTOR, checks.SKIPPED, checks.SKIPPED),
-        Check(checks.SEPARATION_MODEL, checks.RUNNING, "downloading"),
+        Check(checks.SONG_MODELS, checks.RUNNING, "downloading"),
         Check("A check yet to run"),
     ])  # fmt: skip
     (line,) = output.getvalue().splitlines()
@@ -47,7 +47,7 @@ def test_the_checklist_is_one_line_and_a_failed_check_says_how_to_fix_it():
         {"name": checks.STORAGE, "status": "failed", "detail": "read-only",
          "fix": checks.HOW_TO_FIX[checks.STORAGE]},
         {"name": checks.FOCUS_DETECTOR, "status": "skipped", "detail": "skipped", "fix": None},
-        {"name": checks.SEPARATION_MODEL, "status": "running", "detail": "downloading",
+        {"name": checks.SONG_MODELS, "status": "running", "detail": "downloading",
          "fix": None},
         {"name": "A check yet to run", "status": "pending", "detail": "", "fix": None},
     ]}  # fmt: skip

@@ -11,8 +11,9 @@ dist/
 .ruff_cache/
 .hypothesis/
 
-# What the program trains itself, what sessions store, the recordings of the people who wore
-# the headset (their biodata, never published), and the songs of the library (their makers')
+# The models the program trains and downloads, what sessions store, the recordings of the people
+# who wore the headset (their biodata, never published), and the songs of the library (their
+# makers')
 /models/
 /sessions/
 /data/own_recordings/

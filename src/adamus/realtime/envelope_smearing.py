@@ -19,7 +19,7 @@ from numpy.lib.stride_tricks import sliding_window_view
 from scipy.signal import lfilter
 
 from adamus.realtime.filters import amplitude
-from adamus.song_analysis import FLOOR
+from adamus.song_analysis import POWER_FLOOR
 from adamus.song_library import CHANNELS
 
 AMOUNT = 0.6  # 0 leaves a band as it is, 1 holds it wholly at its average
@@ -83,7 +83,7 @@ class EnvelopeSmearing:
         now, average = (self._averaged(index, power) for index in range(2))
         loudest = average[:, :, 1:].max(axis=2, keepdims=True)
         most = np.where(average >= loudest * UNHEARD, GREATEST, 1.0)
-        gain = np.minimum(((average + FLOOR) / (now + FLOOR)) ** (AMOUNT / 2), most)
+        gain = np.minimum(((average + POWER_FLOOR) / (now + POWER_FLOOR)) ** (AMOUNT / 2), most)
         gain[:, :, 0] = 1.0  # what lies under LOW_HZ
         return gain
 

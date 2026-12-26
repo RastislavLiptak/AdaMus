@@ -113,7 +113,7 @@ def test_the_app_sees_the_checklist_as_it_changes_then_where_the_api_answers(pro
     assert operate(program, actions) == 0
     lists = program.checklists()
     assert [row["name"] for row in lists[0]] == [
-        checks.CONFIGURATION, checks.STORAGE, checks.FOCUS_DETECTOR, checks.SEPARATION_MODEL,
+        checks.CONFIGURATION, checks.STORAGE, checks.FOCUS_DETECTOR, checks.SONG_MODELS,
     ]  # fmt: skip
     assert {row["status"] for row in lists[0]} == {checks.PENDING}
     assert any(row["status"] == checks.RUNNING for checklist in lists for row in checklist)

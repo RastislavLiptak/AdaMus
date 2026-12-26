@@ -10,9 +10,9 @@ plays over the foundation: the bass alone was too empty to be music, all but the
 vocals too full to be rest (2026-12-01). Whatever stems a song has, it has a bed: the drums and
 the vocals only in a song of nothing else. How loud it plays at rest, and where it is far under
 its song the drums (BEAT) quiet with it, is song_analysis.rest_of. In focus every stem plays
-(gain_of). The vocals (VOICE) change where they pause (realtime.song_mixer). The stems are shown
-the drums first, then the instruments, the vocals, any stem not named here (as a song a session
-keeps may have), and the other instruments last.
+(gain_of). The vocals (VOICE) change where their lines do (realtime.song_mixer). The stems are
+shown the drums first, then the instruments, the vocals, any stem not named here (as a song a
+session keeps may have), and the other instruments last.
 
 Measured on the 25 songs of MoisesDB as the separation gives them (2026-12-02), the median of
 each stem: the bass is heard in 88 % of a song with its spectrum centred at 134 Hz, the piano in

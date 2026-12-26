@@ -18,7 +18,7 @@ from adamus.detection.focus_detector import (
     RunningMean,
     electrode_sets,
     features,
-    load_models,
+    load_focus_models,
     log_vector,
     vector_length,
 )
@@ -166,13 +166,13 @@ class TestModel:
 
 class TestShippedModels:
     def test_one_model_for_every_set_of_electrodes(self):
-        models = load_models()
+        models = load_focus_models()
         assert sorted(models.by_electrodes) == sorted(electrode_sets())
         assert models.by_electrodes[EVERY].electrodes == EVERY
         assert models.by_electrodes[("AF8", "TP9")].coef.shape == (45,)
 
     def test_were_trained_with_these_features_on_named_people_of_the_muse_dataset(self):
-        raw = load_models().raw
+        raw = load_focus_models().raw
         assert raw["features"] == features()
         trained_on = raw["trained_on"]
         assert all(type(person) is str for person in trained_on["people"])
@@ -180,7 +180,7 @@ class TestShippedModels:
         assert not set(trained_on["left_out"]) & set(trained_on["people"])
 
     def test_every_model_was_trained_on_twenty_people_or_more(self):
-        per_set = load_models().raw["trained_on"]["people per set"]
+        per_set = load_focus_models().raw["trained_on"]["people per set"]
         assert sorted(per_set) == sorted("+".join(s) for s in electrode_sets())
         assert min(per_set.values()) >= 20
 
@@ -209,7 +209,7 @@ def load_error(tmp_path, raw):
     """Where ``raw`` was written, and why the program refuses to load it."""
     path = written(tmp_path, raw)
     with pytest.raises(AdamusError) as error:
-        load_models(path)
+        load_focus_models(path)
     return path, str(error.value)
 
 
@@ -217,13 +217,13 @@ class TestLoadingErrors:
     def test_unreadable_file(self, tmp_path):
         missing = tmp_path / "none.json"
         with pytest.raises(AdamusError) as error:
-            load_models(missing)
+            load_focus_models(missing)
         assert str(error.value).startswith(f"cannot read the focus model {missing}: [Errno ")
 
     def test_not_json(self, tmp_path):
         (tmp_path / "model.json").write_text("{", encoding="utf-8")
         with pytest.raises(AdamusError, match="cannot read the focus model"):
-            load_models(tmp_path / "model.json")
+            load_focus_models(tmp_path / "model.json")
 
     @pytest.mark.parametrize("raw", [[1, 2], {"features": 1}, {**dict.fromkeys(FILE_KEYS), "x": 1}])
     def test_file_needs_exactly_its_keys(self, tmp_path, raw):
@@ -296,11 +296,11 @@ class TestLoadingErrors:
         raw["models"][5] = raw["models"][4]
         path = written(tmp_path, raw)
         with pytest.raises(AdamusError, match="one model for every set of electrodes"):
-            load_models(path)
+            load_focus_models(path)
         raw = shipped()
         raw["models"].append(raw["models"][0])
         with pytest.raises(AdamusError, match="one model for every set of electrodes"):
-            load_models(written(tmp_path, raw))
+            load_focus_models(written(tmp_path, raw))
 
 
 class TestDetector:

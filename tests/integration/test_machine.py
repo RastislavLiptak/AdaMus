@@ -11,6 +11,7 @@ import pytest
 from adamus import constants as c
 from adamus import machine as the_computer
 from adamus.errors import AdamusError
+from adamus.song_models.downloads import DOWNLOADED_MODELS, DownloadedModel
 
 
 class TestTheRealMachine:
@@ -55,13 +56,19 @@ class TestTheRealMachine:
         assert devices.source.playback_file == (recording / "eeg.csv").resolve()
 
 
-def test_the_separation_model_is_obtained_telling_how_far_its_download_is(monkeypatch):
-    told = []
-    monkeypatch.setattr(the_computer, "obtained_weights", lambda downloading: told.append(
-        downloading) or Path("models/separation/weights.ckpt"))  # fmt: skip
-    downloading = object()
-    obtained = the_computer.Machine().obtain_separation_model(downloading)  # type: ignore[arg-type]
-    assert obtained == Path("models/separation/weights.ckpt") and told == [downloading]
+def test_the_models_a_song_is_added_with_are_obtained_each_telling_how_far_its_download_is(
+    monkeypatch,
+):
+    obtained = []
+    monkeypatch.setattr(
+        DownloadedModel, "obtain", lambda model, told: obtained.append((model.name, told))
+    )
+
+    def downloading(name: str, done: int, size: int) -> None:
+        """What the check tells of a download."""
+
+    the_computer.Machine().obtain_song_models(downloading)
+    assert obtained == [(model.name, downloading) for model in DOWNLOADED_MODELS]
 
 
 class TestTrainingOfTheFocusDetector:

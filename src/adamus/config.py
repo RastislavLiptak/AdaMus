@@ -15,7 +15,7 @@ from brainflow.board_shim import BoardShim, BrainFlowError
 from adamus import constants as c
 from adamus.errors import AdamusError
 
-INVALID = "invalid configuration:"  # heads the list of what is wrong with one
+INVALID_CONFIGURATION = "invalid configuration:"  # heads the list of what is wrong with one
 LONGEST_S = 24 * 60 * 60  # no block and no wait lasts a day; longer ones overflow in samples
 
 
@@ -83,7 +83,7 @@ def parse_config(raw: dict[str, Any]) -> Config:
     if not problems:
         problems += _consistency_problems(board, timeouts, raw["poll_s"])
     if problems:
-        raise AdamusError(INVALID, *(f"  {problem}" for problem in problems))
+        raise AdamusError(INVALID_CONFIGURATION, *(f"  {problem}" for problem in problems))
     return Config(board, protocol, timeouts, float(raw["poll_s"]), raw)
 
 
@@ -124,7 +124,7 @@ def parse_protocol(data: Any) -> list[Block]:
     problems: list[str] = []
     protocol = _protocol(data, problems)
     if problems:
-        raise AdamusError(INVALID, *(f"  {problem}" for problem in problems))
+        raise AdamusError(INVALID_CONFIGURATION, *(f"  {problem}" for problem in problems))
     return protocol
 
 

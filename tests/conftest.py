@@ -15,11 +15,19 @@ from tests.support.played_sessions import play_session
 from tests.support.project_paths import (
     CONFIG_FILE,
     ROOT,
-    require_trained_models,
+    require_focus_model,
+    require_song_models,
     what_the_program_keeps,
 )
 
 TEST_MEMORY = parallel.GIGABYTE  # a process of the tests at the most: a session
+
+
+def pytest_configure():
+    """Without the models the program obtains the run ends here, before the processes of the tests
+    start: one ended in them is told as a crash of the test it was at."""
+    require_focus_model()
+    require_song_models()
 
 
 def pytest_collection_modifyitems(items):
@@ -42,11 +50,9 @@ settings.load_profile("adamus")
 
 @pytest.fixture(scope="session", autouse=True)
 def in_the_project_folder():
-    """The tests run in the project folder, as the program does, wherever pytest was started,
-    and with the focus models the program trained there."""
+    """The tests run in the project folder, as the program does, wherever pytest was started."""
     started_in = Path.cwd()
     os.chdir(ROOT)
-    require_trained_models()
     kept = what_the_program_keeps()
     yield
     os.chdir(started_in)

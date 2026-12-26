@@ -138,7 +138,7 @@ def test_adding_a_song_tells_each_step_as_it_begins_and_the_windows_separated(mo
     told = synthetic.Told()
     library.draft(synthetic.TAGGED, told)
     assert told.steps == [
-        "Reading the recording…", "Preparing the separation model…", "Storing the stems…",
+        "Reading the recording…", "Preparing the stem separator…", "Storing the stems…",
         "Analysing the song…",
     ]  # fmt: skip
     assert told.windows == [(done, synthetic.WINDOWS) for done in range(synthetic.WINDOWS + 1)]

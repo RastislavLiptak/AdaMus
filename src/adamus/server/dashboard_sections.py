@@ -51,7 +51,7 @@ RECORDING_SOURCE = "A recording of a dataset"
 RECORDING_LABELS = "The blocks it was recorded in"  # the protocol of the recording
 HEADSET_LABELS = "The protocol the person was asked to follow"
 TRAINED_ON_PERSON = (
-    "The focus model was trained on this person: {person} is one of the {people} people it "
+    "The focus detector was trained on this person: {person} is one of the {people} people it "
     "learned from, so the detection does better here than on someone it never saw."
 )
 NOT_STORED = "The recording could not be stored"  # what the headset delivered stays in the session
@@ -122,7 +122,7 @@ def run_section(
     trained = trained_on(session)
     if trained is not None:
         people = len(trained["people"])
-        items.append(fact("Focus Model Trained On", f"{trained['dataset']}, {people} people"))
+        items.append(fact("Focus Detector Trained On", f"{trained['dataset']}, {people} people"))
     items.append(fact("Ended By", ended_by(statistics.reason, activity)))
     return Section(title="Run", items=items)
 

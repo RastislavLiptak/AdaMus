@@ -5,9 +5,9 @@ The song of these tests is 20 s at RATE, its beats every half second from START_
 where it sounds, in bars of four, its vocals pausing where PAUSES says. It is mapped to play
 straight on (bar_songs.played_straight): at rest as in focus, and after its last beat back to its
 first; the tests of where the music goes take ONE_RIFF (bar_songs), as test_conductor does. Each
-stem is a constant LEVEL, and the music is played once per stem with only that stem sounding, so
-that the output is that stem's gain; the music does not step back at rest (Unaffected) but where
-a test says so.
+stem is a constant LEVEL, nothing where it is not heard, and the music is played once per stem with
+that stem alone on the left, so that the output there is that stem's gain; the music does not step
+back at rest (Unaffected) but where a test says so.
 """
 
 from dataclasses import replace
@@ -22,9 +22,11 @@ from adamus.realtime.rest_effects import RestEffects
 from adamus.realtime.song_mixer import (
     JUMP_FADE_S,
     LEAD_S,
+    LINE_END_LEAST_S,
     LINE_WAIT_S,
     MAX_WAIT_S,
     NEAR_END_S,
+    NEAR_STOP_S,
     OUT_WAIT_S,
     RISE_S,
     SET_IN_S,
@@ -35,6 +37,7 @@ from adamus.realtime.song_mixer import (
     Mixer,
     Move,
     Share,
+    VocalMove,
 )
 from adamus.session_format import (
     INSTRUMENTS_CHANGE,
@@ -45,7 +48,7 @@ from adamus.session_format import (
     SWITCH,
     VOCALS_CHANGE,
 )
-from adamus.song_analysis import BREATH_S, Analysis
+from adamus.song_analysis import BREATH_S, FAR_UNDER_DB, Analysis, rest_of
 from adamus.song_form import BAR_BEATS
 from adamus.song_library import CHANNELS, FULL_SCALE
 from adamus.song_map import BREAK_S
@@ -88,12 +91,14 @@ def frame(seconds: float) -> int:
     return round(seconds * RATE)
 
 
-def analysis(beats=BEATS, pauses=PAUSES, unheard=None, names=STEMS, power=POWER, gaps=None):
+def analysis(
+    beats=BEATS, pauses=PAUSES, unheard=None, names=STEMS, power=POWER, gaps=None, line_ends=()
+):
     """The song of these tests; its vocals stop between words only where they pause, unless
-    ``gaps`` says where."""
+    ``gaps`` says where, and no end of a line is found in them, unless ``line_ends`` tells some."""
     return Analysis(
         beats=beats, downbeats=list(range(0, len(beats) - 1, BAR_BEATS)), pauses=pauses,
-        gaps=pauses if gaps is None else gaps,
+        gaps=pauses if gaps is None else gaps, line_ends=list(line_ends),
         unheard={name: (unheard or {}).get(name, []) for name in names},
         register={name: REGISTER[name] for name in names},
         power=beat_power(beats, unheard or {}, names, power), timbre={}, level={}, chroma=[],
@@ -113,9 +118,10 @@ def beat_power(beats, unheard, names, power):
 
 
 def stems_of(sounding=STEMS, level=LEVEL, names=STEMS, silent=None):
-    """The stems, those ``sounding`` at ``level``, ``silent`` saying where a stem is not."""
-    stems = {name: np.full((frame(SECONDS), 2), level if name in sounding else 0, dtype=np.int16)
-             for name in names}  # fmt: skip
+    """The stems at ``level``, those ``sounding`` on both sides, the others on the right alone,
+    which the tests do not listen to; ``silent`` says where a stem does not sound."""
+    stems = {name: np.full((frame(SECONDS), 2), (level if name in sounding else 0, level),
+                           dtype=np.int16) for name in names}  # fmt: skip
     for name, stretches in (silent or {}).items():
         for a, b in stretches:
             stems[name][frame(a) : frame(b)] = 0
@@ -124,7 +130,7 @@ def stems_of(sounding=STEMS, level=LEVEL, names=STEMS, silent=None):
 
 def mixer(sounding=STEMS, **given):
     level = given.pop("level", LEVEL)
-    silent = given.pop("silent", None)
+    silent = {**given.get("unheard", {}), **given.pop("silent", {})}
     rest_effects = given.pop("rest_effects", Unaffected())
     start = given.pop("start", 0)
     names = given.get("names", STEMS)
@@ -151,7 +157,7 @@ def gains(seconds, states=(), names=STEMS, **given):
 
 
 def vocals(seconds, states=(), **given):
-    """The gain of the vocals over ``seconds`` of output, they alone sounding."""
+    """The gain of the vocals over ``seconds`` of output."""
     return play(mixer(("vocals",), **given), seconds, states) * FULL_SCALE / LEVEL
 
 
@@ -299,22 +305,199 @@ def silent_rest(begin, end):
     return {"bass": [[begin, end]], "other": [[begin, end]]}
 
 
-@pytest.mark.parametrize(("begin", "carried"), [(6.5, True), (7.4, True), (7.5, False)])
-def test_going_to_rest_the_vocals_sing_through_a_break_the_rest_falls_silent_in_before_they_are_out(
+@pytest.mark.parametrize("silent_s", [0.5, 1.0])
+@pytest.mark.parametrize(("begin", "carried"), [(6.5, True), (7.4, True), (7.6, False)])
+def test_going_to_rest_with_no_pause_near_the_vocals_sing_through_a_stop_of_the_rest(
+    begin, carried, silent_s
+):
+    """Rest at the beat at 5.5 s, no pause within OUT_WAIT_S: they would be out by 7.5 s. Where the
+    rest stops before then, for a second as Winner's at 0:54.9 or for half as Scream & Shout's at
+    2:56.6, they sing through it and fade from its end: music gone silent just after the switch was
+    heard as cut off (2026-12-05, 2026-12-25). A later stop changes nothing: led on to it with no
+    end of a line known, they sang a new one (If You Want Blood at 3:18, 2026-12-26)."""
+    pauses = [PAUSES[0], PAUSES[1]]
+    sung = vocals(11.5, TO_REST_AT_5_5, unheard=silent_rest(begin, begin + silent_s), pauses=pauses)
+    if carried:
+        after = begin + silent_s - START_S
+        assert np.all(sung[frame(4.5) : frame(after) + 1] == 1.0)
+        assert sung[frame(after + SLOW_FADE_S / 2)] == pytest.approx(np.sqrt(0.5), abs=0.01)
+        assert sung[frame(after + SLOW_FADE_S) - 1] > 0.0 == sung[frame(after + SLOW_FADE_S)]
+    else:
+        assert np.array_equal(sung, vocals(11.5, TO_REST_AT_5_5, pauses=pauses))
+
+
+@pytest.mark.parametrize(("begin", "carried"), [(7.8, True), (7.9, False)])
+def test_going_to_rest_the_vocals_sing_through_a_stop_soon_after_the_end_of_their_line(
     begin, carried
 ):
-    """Rest at the beat at 5.5 s, no pause within OUT_WAIT_S: they would be out by 7.5 s. Where
-    the rest falls silent for a second before then, as Winner's at 0:54.9 while its vocals sing
-    on alone, they sing through it and fade from its end: music gone silent just after the switch
-    was heard as cut off (2026-12-05). A break they would be out by changes nothing."""
-    sung = vocals(11.0, TO_REST_AT_5_5, unheard=silent_rest(begin, begin + 1.0))
+    """They would be out by 6.6 s, just after the line that ends at 6.5 s: they sing on through a
+    stop of the rest heard within NEAR_STOP_S of it, and are out before a later one."""
+    assert (begin < 6.6 + NEAR_STOP_S) == carried
+    ends = [[6.5, 7.0]]
+    stop = silent_rest(begin, begin + 0.5)
+    sung = vocals(11.0, TO_REST_AT_5_5, unheard=stop, line_ends=ends, pauses=PAUSES[:2])
     if carried:
-        after = begin + 1.0 - START_S
-        assert np.all(sung[frame(4.5) : frame(after)] == 1.0)
-        assert 0.0 < sung[frame(after + SLOW_FADE_S / 2)] < 1.0
-        assert sung[frame(after + SLOW_FADE_S)] == 0.0
+        assert np.all(sung[frame(4.5) : frame(begin + 0.5 - START_S)] == 1.0)
     else:
-        assert np.array_equal(sung, vocals(11.0, TO_REST_AT_5_5))
+        without = vocals(11.0, TO_REST_AT_5_5, line_ends=ends, pauses=PAUSES[:2])
+        assert np.array_equal(sung, without)
+
+
+@pytest.mark.parametrize(
+    ("end", "breath", "out"),
+    [
+        (7.3, None, 7.3),  # the line ends in the stop, before its end
+        (6.7, None, 6.7),
+        (6.6, None, None),  # too long before its end: they sing on
+        (7.3, [6.8, 7.1], 6.8),  # a breath is quieter than the end of a line without one
+    ],
+)
+def test_going_to_rest_the_vocals_led_through_a_stop_end_with_a_line_that_ends_near_its_end(
+    end, breath, out
+):
+    """The rest stops from 6 s to 7.5 s: they are out as a line ends NEAR_END_S before its end at
+    most, over VOCAL_FADE_S, and do not sing the next one, which ends at 9 s (picked blind, Beat It
+    at 3:51 and #thatPOWER at 2:45, 2026-12-26)."""
+    assert 7.5 - 6.7 <= NEAR_END_S < 7.5 - 6.6
+    sung = vocals(
+        9.0, TO_REST_AT_5_5, unheard=silent_rest(6.0, 7.5), line_ends=[[end, 7.6], [9.0, 9.3]],
+        silent={"vocals": [breath] if breath else []}, pauses=PAUSES[:2],
+    )  # fmt: skip
+    if out is None:
+        assert np.all(sung[frame(4.5) : frame(7.5 - START_S)] == 1.0)
+        assert sung[frame(9.1 - START_S)] == 0.0
+    else:
+        out_by = frame(out - START_S)
+        assert sung[out_by - frame(0.05)] == 1.0
+        assert np.all(sung[out_by + frame(VOCAL_FADE_S + 0.05) :] == 0.0)
+
+
+def test_going_to_rest_the_vocals_led_through_a_stop_are_not_cut_where_the_next_line_follows():
+    """The rest stops from 6 s to 7.5 s, the next line begins 10 ms after one ends at 7 s: they are
+    out before it over as long as ever."""
+    sung = vocals(
+        9.0, TO_REST_AT_5_5, unheard=silent_rest(6.0, 7.5), line_ends=[[7.0, 7.01]],
+        pauses=PAUSES[:2],
+    )  # fmt: skip
+    out = frame(7.01 - START_S)
+    assert sung[out - frame(VOCAL_FADE_S)] == 1.0 and np.all(sung[out:] == 0.0)
+    assert sung[out - frame(VOCAL_FADE_S / 2)] == pytest.approx(np.sqrt(0.5), abs=0.01)
+
+
+def test_going_to_rest_the_vocals_sing_through_a_stop_only_where_the_whole_bed_makes_it():
+    """The bass, the most of the bed, silent from 6.5 s to 7.5 s, the other playing on."""
+    bass = {"bass": [[6.5, 7.5]]}
+    assert np.array_equal(vocals(9.0, TO_REST_AT_5_5, silent=bass), vocals(9.0, TO_REST_AT_5_5))
+
+
+def test_the_rest_stops_as_loud_as_its_stems_play_in_it():
+    """The bass and the other silent from 6.5 s to 7.5 s, the drums, joining them at rest so quiet
+    that they lie 26 dB under them, playing on: a stop, which it would not be with loud drums."""
+    joined = 0.1  # the gain of the drums
+    far = 10 ** (-FAR_UNDER_DB / 10)
+    each = (2 * far - joined**2) / (2 - 2 * far)  # the power of the bass and of the other
+    power = {**POWER, "bass": each, "other": each}
+    assert rest_of(analysis(power=power)) == pytest.approx({"bass": 1, "other": 1, "drums": joined})
+    sung = vocals(9.0, TO_REST_AT_5_5, silent=silent_rest(6.5, 7.5), power=power)
+    assert sung[frame(7.5 - START_S)] == 1.0
+
+
+def test_going_to_rest_the_vocals_go_out_after_a_stop_as_late_as_one_may_end():
+    """A line ending 3 s after the switch at 2.5 s, a stop-time begun 1.2 s after it that lasts
+    3.9 s, and the pause 2.9 s after that: seen at the switch, though 11.1 s ahead."""
+    ends = [[5.5, 5.8]]
+    stops = {name: [[6.8, 8.7], [8.9, 10.7]] for name in ("bass", "other")}
+    pauses = [[0.0, 1.0], [13.6, 14.1]]
+    states = [(0.0, c.FOCUS), (1.2, c.REST)]
+    sung = vocals(14.0, states, unheard=stops, line_ends=ends, pauses=pauses)
+    assert np.all(sung[frame(1.5) : frame(13.6 - START_S)] == 1.0)
+    assert sung[frame(13.6 - START_S + VOCAL_FADE_S)] == 0.0
+
+
+def test_going_to_rest_the_vocals_pausing_near_sing_through_no_stop_shorter_than_a_silence():
+    """The rest stops from 6.2 s to 6.8 s, no stem of it told as not heard, their phrase ending at
+    6.5 s: they are out in that pause, as led through the stop they would begin the next one
+    (Scream & Shout at 1:25.7, 2026-12-25)."""
+    pauses = [*PAUSES, [6.5, 7.0]]
+    short = {"bass": [[6.2, 6.8]], "other": [[6.2, 6.8]]}
+    sung = vocals(8.0, TO_REST_AT_5_5, silent=short, pauses=pauses)
+    assert np.all(sung[frame(4.5) : frame(6.5 - START_S)] == 1.0)
+    assert sung[frame(6.5 - START_S + VOCAL_FADE_S)] == 0.0
+
+
+@pytest.mark.parametrize(
+    ("ends", "begin", "out"),
+    [
+        ([[8.0, 8.4]], 6.1, 8.1),  # over the two seconds before it
+        ([[8.0, 8.03]], 6.03, 8.03),  # by the next line, where it follows sooner
+        ([[6.5, 7.0], [8.0, 8.4]], 5.5, 6.6),  # by the first of them; from the beat, as it is near
+        ([[5.6, 5.9], [8.0, 8.4]], 6.1, 8.1),  # a line over as the switch comes is not the one
+        ([[5.5 + LINE_END_LEAST_S, 6.0]], 5.5, 5.75),
+        ([[5.5 + OUT_WAIT_S, 9.0]], 6.6, 8.6),
+        ([[5.6 + OUT_WAIT_S, 9.0]], 5.5, 7.5),  # too far to be waited for: from the beat
+    ],
+)
+def test_going_to_rest_with_no_pause_near_the_vocals_are_out_as_their_line_ends(ends, begin, out):
+    """Rest at the beat at 5.5 s of the song. They sing on whole until SLOW_FADE_S before they are
+    out, and fall on a quarter of a cosine: sung to the end of the line they were picked blind over
+    fading from the beat, and so over cut there (2026-12-25)."""
+    sung = vocals(8.0, TO_REST_AT_5_5, line_ends=ends)
+    first, last = frame(begin - START_S), frame(out - START_S)
+    assert np.all(sung[frame(4.5) : first + 1] == 1.0) and np.all(sung[last:] == 0.0)
+    fall = np.cos(np.pi / 2 * np.arange(last - first) / (last - first))
+    assert sung[first:last] == pytest.approx(fall, abs=1e-6)
+
+
+def test_going_to_rest_vocals_still_coming_in_fade_at_once_and_wait_for_no_line():
+    """Focus at the beat at 5.5 s of the song, rest at the next: half in, they rise no further,
+    though a line ends at 8.4 s."""
+    states = [(4.2, c.FOCUS), (4.7, c.REST)]
+    sung = vocals(8.0, states, line_ends=[[8.4, 8.8]])
+    turned = frame(6.0 - START_S)
+    assert sung[turned] == pytest.approx(0.5, abs=1e-3)
+    assert np.all(np.diff(sung[turned:]) <= 0.0)
+    assert sung[turned + frame(SLOW_FADE_S)] == 0.0
+
+
+def test_going_to_rest_the_vocals_go_out_in_a_pause_near_even_after_a_line_ends_without_one():
+    pauses, ends = [*PAUSES, [8.0, 8.5]], [[6.5, 6.6], [8.0, 8.5]]
+    sung = vocals(8.0, TO_REST_AT_5_5, pauses=pauses, line_ends=ends)
+    assert np.array_equal(sung, vocals(8.0, TO_REST_AT_5_5, pauses=pauses))
+
+
+def test_going_to_rest_the_vocals_led_through_a_stop_are_out_as_the_line_after_it_ends():
+    """The rest stops from 7 s to 7.5 s, a line ending before it at 6.5 s and one after it at 9 s,
+    their pause far."""
+    ends = [[6.5, 6.6], [9.0, 9.3]]
+    sung = vocals(9.0, TO_REST_AT_5_5, unheard=silent_rest(7.0, 7.5), line_ends=ends)
+    begin = 7.5  # they fade no sooner than the music is back
+    assert np.all(sung[frame(4.5) : frame(begin - START_S) + 1] == 1.0)
+    assert sung[frame(begin - START_S) + 100] < 1.0
+    assert sung[frame(9.1 - START_S) - 1] > 0.0 == sung[frame(9.1 - START_S)]
+
+
+def test_going_to_rest_before_a_jump_that_cuts_them_the_vocals_end_a_line_only_before_it():
+    """Rest at the beat at 16.5 s of the song, the jump at 19 s, a gap between words at 17.5 s: a
+    line ending at 18 s they sing to its end, one ending as the jump begins its fade they do not,
+    and go out in the gap."""
+    states = [(0.2, c.FOCUS), (15.2, c.REST)]
+    pauses = PAUSES[:2]
+    given = {"pauses": pauses, "gaps": [*pauses, [17.5, 17.8]]}
+    sung = vocals(JUMP_AT, states, line_ends=[[18.0, 18.5]], **given)
+    assert sung[frame(18.1 - START_S) - 1] > 0.0 == sung[frame(18.1 - START_S)]
+    sung = vocals(JUMP_AT, states, line_ends=[[END_S - JUMP_FADE_S, END_S]], **given)
+    assert np.all(sung[frame(15.5) : frame(17.5 - START_S)] == 1.0)
+    assert sung[frame(17.5 - START_S + VOCAL_FADE_S)] == 0.0
+
+
+def test_the_vocals_fall_from_wherever_they_are_exactly_to_where_they_go():
+    falling = VocalMove(begin=10, length=100, start=0.8, end=0.0)
+    assert falling.at(0) == falling.at(10) == 0.8
+    assert falling.at(60) == pytest.approx(0.8 * np.sqrt(0.5))
+    assert falling.at(110) == falling.at(500) == 0.0  # not nearly: they would be taken to sing
+    frames = np.arange(120)
+    assert np.array_equal(VocalMove(10, 100, 0.3, 1.0).at(frames),
+                          Move(10, 100, 0.3, 1.0).at(frames))  # fmt: skip
 
 
 def test_going_to_rest_the_vocals_sing_through_a_break_on_to_their_pause_after_it():
@@ -433,7 +616,7 @@ def test_breaks_near_each_other_are_one_no_longer_than_a_stop_time():
     one break, a fifth would make it longer than STOP_TIME_S."""
     silent = [[float(a), a + BEAT_S] for a in range(5, 11)]
     assert 8.5 - 5.0 <= STOP_TIME_S < 9.5 - 5.0
-    breaks = song_mixer.breaks_of(analysis(unheard={"bass": silent, "other": silent}))
+    breaks = song_mixer.breaks_of(silent)
     assert breaks == [[5.0, 8.5], [9.0, 10.5]]
 
 
@@ -487,7 +670,7 @@ def test_going_to_rest_the_vocals_pausing_before_a_break_are_out_before_it():
 def test_the_vocals_sing_through_no_silence_of_the_rest_longer_than_they_carry():
     """A silence of the rest longer than BREAK_S (from 6 s, a bar of the song half silent on
     either side, so that the rest can still rest on it) is no break: they fade from the beat."""
-    longer = vocals(11.0, TO_REST_AT_5_5, unheard=silent_rest(6.0, 6.1 + BREAK_S))
+    longer = vocals(11.0, TO_REST_AT_5_5, unheard=silent_rest(6.0, 6.2 + BREAK_S))
     assert longer[frame(FADED_BY)] == 0.0
 
 
@@ -506,9 +689,11 @@ def test_after_a_jump_with_no_line_within_their_wait_the_vocals_come_in_at_the_n
 
 
 def test_the_vocals_wait_and_fade_as_long_as_the_owner_chose():
-    """Going out, a line ends within 3 s, else a 2 s fade (2026-12-01); coming in, a line begins
-    within 3 s (heard 2026-12-04)."""
+    """Going out, a line ends within 3 s, else a 2 s fade (2026-12-01), over that long to the end
+    of a line too, and through a stop up to NEAR_STOP_S after it (2026-12-25); coming in, a line
+    begins within 3 s (heard 2026-12-04)."""
     assert (OUT_WAIT_S, SLOW_FADE_S, LINE_WAIT_S) == (3.0, 2.0, 3.0)
+    assert (LINE_END_LEAST_S, NEAR_STOP_S) == (0.15, 1.25)
 
 
 def test_the_music_begins_and_goes_out_near_breaks_as_the_owner_chose():
@@ -756,7 +941,7 @@ def test_going_to_rest_at_the_beat_their_slow_fade_before_a_jump_that_cuts_them_
     states = [(0.2, c.FOCUS), (15.7, c.REST)]
     given = {"beats": beats_with(16.98), "pauses": gaps[:2], "gaps": gaps}
     sung = vocals(END_S - START_S, states, **given)
-    assert sung[frame(16.6)] == pytest.approx(np.sqrt(1 - 0.62 / SLOW_FADE_S), abs=0.01)
+    assert sung[frame(16.6)] == pytest.approx(np.cos(np.pi / 2 * 0.62 / SLOW_FADE_S), abs=0.01)
     assert sung[frame(CUT)] == 0.0
 
 

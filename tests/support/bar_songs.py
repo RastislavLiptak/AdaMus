@@ -58,6 +58,7 @@ def told(
     register = {BED: LOW_HZ, VOICE: HIGH_HZ}
     return Analysis(
         beats=beats, downbeats=list(range(0, count, BAR_BEATS)), pauses=[], gaps=[],
+        line_ends=[],
         unheard={name: [] for name in names}, register={name: register[name] for name in names},
         power={BED: power_of(level[::SLICES]).tolist(),
                **({VOICE: [1.0] * count} if sung is not None else {})},

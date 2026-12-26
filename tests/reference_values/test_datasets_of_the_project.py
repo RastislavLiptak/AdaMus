@@ -43,9 +43,9 @@ def test_the_three_datasets_and_their_recordings():
 
 
 def test_the_n_back_recordings_are_the_people_the_models_were_trained_on():
-    from adamus.detection.focus_detector import load_models
+    from adamus.detection.focus_detector import load_focus_models
 
-    people = load_models().raw["trained_on"]["people"]
+    people = load_focus_models().raw["trained_on"]["people"]
     assert sorted(str(person_of(r)) for r in recordings_of(N_BACK)) == sorted(people)
     assert {person_of(r) for r in recordings_of(HEADBAND)} == {None}  # the model never saw them
 

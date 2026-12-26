@@ -14,7 +14,7 @@ import pytest
 from adamus import constants as c
 from adamus.detection import focus_training as train
 from tests.support.focus_model_quality import check
-from tests.support.project_paths import PROJECT_MODEL
+from tests.support.project_paths import PROJECT_FOCUS_MODEL
 
 # Minutes, and gigabytes: run by the full run only.
 pytestmark = pytest.mark.slow
@@ -26,12 +26,13 @@ FOUND_WITHIN = 0.005
 
 
 def test_the_focus_models_from_their_training_data(subtests):
-    data = train.download(PROJECT_MODEL.parent / train.TRAINING_DATA, io.StringIO())  # is there
+    downloaded = PROJECT_FOCUS_MODEL.parent / train.TRAINING_DATA  # already
+    data = train.download(downloaded, io.StringIO())
     people = train.read_people(data)
     with subtests.test("the project model is what the training makes now"):
         # a change of the training that was not trained again would leave an old model in use
         made = json.loads(json.dumps(train.trained_models(people, io.StringIO())))
-        assert made == json.loads(PROJECT_MODEL.read_text())
+        assert made == json.loads(PROJECT_FOCUS_MODEL.read_text())
     for electrodes, (auc_of_f, balanced) in CROSS_VALIDATION.items():
         with subtests.test("new people are told apart as in the cross-validation", of=electrodes):
             result = check(train.usable_in_set(people, electrodes))

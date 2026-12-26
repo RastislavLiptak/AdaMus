@@ -4,7 +4,6 @@ its instruments, and how loud the bed plays at rest."""
 
 import subprocess
 import sys
-from urllib.error import URLError
 
 import numpy as np
 import pytest
@@ -21,6 +20,9 @@ from adamus.song_analysis import (
     MELS,
     REST_UNDER_DB,
     SLICES,
+    STOP_DB,
+    STOP_S,
+    STOP_SMOOTH_S,
     UNHEARD_DB,
     Analysis,
     analyse,
@@ -40,6 +42,7 @@ from adamus.song_analysis import (
     rest_silences,
     slice_features,
     slice_times,
+    stops_of,
     sync,
     tuning_of,
     unheard,
@@ -216,6 +219,49 @@ def test_the_vocals_breathe_where_they_are_silent_for_a_fifth_of_a_second_at_any
     for begin, end, gain in ((2.0, 2.25, 0.0), (4.0, 4.15, 0.0), (5.0, 5.5, 0.3), (6.0, 6.5, 0.1)):
         vocals[round(begin * rate) : round(end * rate)] = gain
     assert np.allclose(breaths_of(vocals, rate), [[2.0, 2.25], [6.0, 6.5]], atol=0.011)
+
+
+def test_the_rest_stops_where_its_bed_falls_far_under_how_loud_it_mostly_is():
+    """Silent for half a second; as briefly as one hit leaves between two; a little over STOP_DB
+    under for half a second, and a little less, which is still music; silent to its end. A part
+    of it 12 dB louder than the rest does not count."""
+    rate = 1000
+    bed = np.ones(14 * rate)
+    just_under, just_not = (10 ** (-(STOP_DB + more) / 20) for more in (0.5, -0.5))
+    for begin, end, gain in ((1.0, 1.5, 0.0), (2.0, 2.4, 0.0), (4.0, 4.5, just_under),
+                             (6.0, 7.0, just_not), (9.0, 10.0, 0.0),
+                             (10.0, 14.0, 4.0)):  # fmt: skip
+        bed[round(begin * rate) : round(end * rate)] = gain
+    assert (STOP_DB, STOP_S, STOP_SMOOTH_S) == (22.0, 0.4, 0.1)  # as judged by ear (2026-12-25)
+    stops = [[1.0, 1.5], [4.0, 4.5], [9.0, 10.0]]
+    for song in (bed, 0.01 * bed):  # however loud it is
+        assert np.allclose(stops_of(song, rate), stops, atol=1e-9)
+
+
+def test_the_rest_silent_for_most_of_the_song_stops_where_it_is_silent():
+    """Then how loud it mostly is tells nothing."""
+    rate = 1000
+    bed = np.zeros(20 * rate)
+    bed[2 * rate : 5 * rate] = bed[6 * rate : 9 * rate] = 1.0
+    stops = [[0.0, 2.0], [5.0, 6.0], [9.0, 20.0]]
+    assert np.allclose(stops_of(bed, rate), stops, atol=2 * STOP_SMOOTH_S)
+
+
+def test_the_ends_of_the_lines_are_heard_in_the_vocals_as_loud_as_they_sing(monkeypatch):
+    given = []
+
+    def line_ends_of(vocals, level_db, level_s):
+        given.append((vocals, level_db, level_s))
+        return [[3.0, 4.0]]
+
+    monkeypatch.setattr(song_analysis, "line_ends_of", line_ends_of)
+    song, vocals = clicks(8) + mono(8, (0, 8)), mono(8, (0, 3), (4, 8))
+    assert analysed_song(song, vocals).line_ends == [[3.0, 4.0]]
+    ((heard, level_db, level_s),) = given
+    assert np.array_equal(heard, vocals.astype(np.float32)) and level_s == LEVEL_S
+    assert level_db[50] == pytest.approx(decibels(np.array(0.5)), abs=0.1)
+    falls = level_db[50] - level_db[round(3.5 / LEVEL_S)]
+    assert falls > UNHEARD_DB and np.abs(np.diff(level_db)).max() < falls / 2  # over some steps
 
 
 def test_a_pause_is_heard_against_how_loud_the_vocals_sing_around_it():
@@ -491,7 +537,7 @@ def powers(beats, unheard, levels):
 def told(beats, unheard, register, power):
     """A song of ``beats``, as the analysis tells of it where each stem is not heard, how high it
     sounds and how loud; nothing more."""
-    return Analysis(beats=beats, downbeats=[], pauses=[], gaps=[], unheard=unheard,
+    return Analysis(beats=beats, downbeats=[], pauses=[], gaps=[], line_ends=[], unheard=unheard,
                     register=register, power=power, timbre={}, level={}, chroma=[])  # fmt: skip
 
 
@@ -545,23 +591,8 @@ def test_a_song_of_beats_and_vocals_alone_has_a_bed_too():
     assert list(rest_of(song)) == ["vocals"]  # the lower
 
 
-def test_without_the_internet_the_model_that_finds_the_beats_says_what_it_needs(monkeypatch):
-    def offline(**_):
-        raise URLError("no connection")
-
-    song_analysis.tracker.cache_clear()
-    monkeypatch.setattr("beat_this.inference.Audio2Beats", offline)
-    told = (
-        "^the model that finds the beats of a song could not be downloaded; the first song is "
-        "added with the Mac connected to the internet: <urlopen error no connection>$"
-    )
-    with pytest.raises(AdamusError, match=told):
-        song_analysis.tracker()
-    song_analysis.tracker.cache_clear()  # the real one again for the tests after
-
-
-def test_the_analysis_brings_torch_only_as_it_finds_the_beats():
-    """Beat This! brings torch, which takes seconds and much memory to load: what imports the
+def test_the_analysis_brings_torch_only_as_it_runs_a_model():
+    """The models bring torch, which takes seconds and much memory to load: what imports the
     analysis, the library and the sessions, does without it until a song is added. A fresh
     interpreter, as the tests have loaded it long since."""
     loads = (

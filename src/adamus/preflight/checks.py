@@ -2,8 +2,8 @@
 
 The checks run top to bottom; one that fails ends the program. What the program obtains
 itself is made when it is missing: the focus detector, its output going to a log in its folder,
-and then looked at again; the model that separates a song into its stems, downloaded, the check
-saying how far the download is. The sources of a session (the headset, the datasets),
+and then looked at again; the models a song is added with, downloaded, the check saying how
+far the download is. The sources of a session (the headset, the datasets),
 its song and the audio output it plays on are not checked here: the form of a new session
 offers them as they are when it is filled in (server/new_session.py).
 """
@@ -17,16 +17,16 @@ from urllib.parse import urlparse
 from adamus import constants as c
 from adamus.activity_log import ACTION_PREFLIGHT, ActivityLog
 from adamus.config import Config, load_config
-from adamus.detection.focus_detector import load_models
+from adamus.detection.focus_detector import load_focus_models
 from adamus.detection.focus_training import DATASET_URL
 from adamus.errors import AdamusError
 from adamus.machine import Machine
-from adamus.separation import MODEL_URL
+from adamus.song_models.downloads import DOWNLOADED_MODELS
 
 CONFIGURATION = "Configuration"
 STORAGE = "Storage"
 FOCUS_DETECTOR = "Focus detector"
-SEPARATION_MODEL = "Separation model"
+SONG_MODELS = "Song models"
 MEGABYTE = 1_000_000  # as macOS counts the size of a file
 
 # The states of a check.
@@ -41,8 +41,10 @@ HOW_TO_FIX = {
     STORAGE: "Start the program in a folder you can write to.",
     FOCUS_DETECTOR: "Read the log named above; the first training downloads its data from"
     f" {urlparse(DATASET_URL).hostname}, so it needs the internet.",
-    SEPARATION_MODEL: f"The model is downloaded from {urlparse(MODEL_URL).hostname} the first"
-    " time AdaMus starts, so it needs the internet.",
+    SONG_MODELS: "The models that are missing are downloaded when AdaMus starts, so it needs room"
+    " on the disk and the internet: "
+    + ", ".join(sorted({str(urlparse(model.url).hostname) for model in DOWNLOADED_MODELS}))
+    + ".",
 }
 
 
@@ -60,7 +62,7 @@ Shown = Callable[[Sequence[Check]], None]
 def _focus_model_problem() -> str:
     """Why the trained focus models cannot be used; '' when they can."""
     try:
-        load_models()
+        load_focus_models()
     except AdamusError as problem:
         return str(problem)
     return ""
@@ -77,7 +79,7 @@ class Preflight:
         self._shown = shown
         self._activity_log = activity_log
         self.checks = [
-            Check(name) for name in (CONFIGURATION, STORAGE, FOCUS_DETECTOR, SEPARATION_MODEL)
+            Check(name) for name in (CONFIGURATION, STORAGE, FOCUS_DETECTOR, SONG_MODELS)
         ]
         self.config: Config | None = None
 
@@ -87,7 +89,7 @@ class Preflight:
         self._require(CONFIGURATION, self._configuration, [])
         self._require(STORAGE, self._storage, [])
         self._require(FOCUS_DETECTOR, self._focus_detector, [CONFIGURATION])
-        self._require(SEPARATION_MODEL, self._separation_model, [])
+        self._require(SONG_MODELS, self._song_models, [CONFIGURATION])
         return all(check.status == PASSED for check in self.checks)
 
     def _check(self, name: str) -> Check:
@@ -164,21 +166,19 @@ class Preflight:
             FOCUS_DETECTOR, "training the focus detector", _focus_model_problem,
             self._machine.train_focus_detector,
         )  # fmt: skip
-        people = len(load_models().raw["trained_on"]["people"])
+        people = len(load_focus_models().raw["trained_on"]["people"])
         return ("trained: " if made else "") + f"{c.FOCUS_MODEL_PATH}, {people} people"
 
-    def _separation_model(self) -> str:
-        """The weights of the model that separates a song into its stems; downloaded when they
-        are missing or not the model's, the check saying how far, a percent at a time."""
-        check = self._check(SEPARATION_MODEL)
-        told: list[str] = []
+    def _song_models(self) -> str:
+        """The models a song is added with; downloaded when they are missing or are other files,
+        the check saying which and how far, a percent at a time."""
+        check = self._check(SONG_MODELS)
 
-        def downloading(done: int, size: int) -> None:
-            detail = f"downloading {size // MEGABYTE} MB: {100 * done // size} %"
+        def downloading(name: str, done: int, size: int) -> None:
+            detail = f"downloading the {name}, {size // MEGABYTE} MB: {100 * done // size} %"
             if detail != check.detail:
                 check.detail = detail
-                told.append(detail)
                 self._show()
 
-        weights = self._machine.obtain_separation_model(downloading)
-        return ("downloaded: " if told else "") + weights.name
+        self._machine.obtain_song_models(downloading)
+        return ", ".join(model.name for model in DOWNLOADED_MODELS)

@@ -10,8 +10,9 @@ from adamus.errors import AdamusError
 from adamus.machine import Machine
 from adamus.realtime.eeg_source import RecordingSource
 from adamus.realtime.session import Devices
+from adamus.song_models.downloads import DOWNLOADED_MODELS
 from tests.support.finished_sessions import synthetic_matrix
-from tests.support.project_paths import PROJECT_MODEL
+from tests.support.project_paths import PROJECT_FOCUS_MODEL
 from tests.support.stand_in_devices import (
     SPEAKERS,
     TV,
@@ -23,8 +24,7 @@ from tests.support.stand_in_devices import (
 # What the stand-in headset delivers: a long rest, then two FOCUS blocks.
 LIVE_PROTOCOL = [["REST", 64], ["FOCUS", 20], ["REST", 20], ["FOCUS", 20]]
 POLL_TAKES_S = 0.001  # of real time: long enough for a stop request to arrive between two polls
-SEPARATION_WEIGHTS = "separation.ckpt"  # what the stand-in obtains in place of the model's weights
-SEPARATION_QUARTERS = 4  # its download told of in so many parts
+QUARTERS = 4  # the download of each model told of in so many parts
 
 
 class PacedClock(StandInClock):
@@ -74,9 +74,9 @@ class StandInMachine(Machine):
         # whether a song added waits after the first window of its separation, until let go
         # (stand_in_program.py)
         self.separation_held = False
-        # the bytes the separation model is downloaded in, when it is missing; none when it is
+        # the bytes of each model a song is added with, when they are missing; none when they are
         # there already, and so never downloaded by the tests
-        self.separation_download: int | None = None
+        self.model_download: int | None = None
         self.probed: list[int] = []
         self.sources: list[StandInSource | WatchedRecording] = []
         self.source_failure = ""
@@ -97,14 +97,15 @@ class StandInMachine(Machine):
             place_focus_model(Path())
         return log_file
 
-    def obtain_separation_model(self, downloading):
-        """The weights of the separation, a name only, the tests' separation being a stand-in;
-        downloaded in quarters when ``separation_download`` says so."""
-        if self.separation_download is not None:
-            for quarter in range(SEPARATION_QUARTERS + 1):
-                downloading(self.separation_download * quarter // SEPARATION_QUARTERS,
-                            self.separation_download)  # fmt: skip
-        return Path(SEPARATION_WEIGHTS)
+    def obtain_song_models(self, downloading):
+        """The models a song is added with, told of only, as no song is added with them; each
+        downloaded in quarters when ``model_download`` says so, each told twice, as chunks
+        smaller than a percent are."""
+        if self.model_download is not None:
+            for model in DOWNLOADED_MODELS:
+                for told in range(2 * (QUARTERS + 1)):
+                    done = self.model_download * (told // 2) // QUARTERS
+                    downloading(model.name, done, self.model_download)
 
     def audio_output(self):
         if self.audio is None:
@@ -140,4 +141,4 @@ class StandInMachine(Machine):
 def place_focus_model(folder: Path) -> None:
     """The project's trained focus models, as the program keeps them below ``folder``."""
     (folder / c.FOCUS_MODEL_PATH).parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(PROJECT_MODEL, folder / c.FOCUS_MODEL_PATH)
+    shutil.copyfile(PROJECT_FOCUS_MODEL, folder / c.FOCUS_MODEL_PATH)

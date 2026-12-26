@@ -17,7 +17,7 @@ import adamus
 from adamus import constants as c
 from adamus.config import load_config
 from adamus.detection import focus_control
-from adamus.detection.focus_detector import load_models
+from adamus.detection.focus_detector import load_focus_models
 from adamus.detection.signal_processing import Steps
 from adamus.errors import AdamusError
 from adamus.realtime import session_recorder
@@ -193,8 +193,8 @@ class TestSessionFrame:
 
     def test_model_copy_is_the_model_the_detector_ran_with(self, short):
         copied = json.loads((short.directory / c.FOCUS_MODEL_FILE).read_text())
-        assert copied == load_models().raw
-        assert load_models(short.directory / c.FOCUS_MODEL_FILE).raw == copied
+        assert copied == load_focus_models().raw
+        assert load_focus_models(short.directory / c.FOCUS_MODEL_FILE).raw == copied
 
     def test_config_copy_is_the_configuration_used(self, short):
         assert load_config(short.directory / c.FILE_CONFIG) == config_with(SHORT)

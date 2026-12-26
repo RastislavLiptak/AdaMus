@@ -71,7 +71,7 @@ def test_every_section_in_its_order(dashboard, played):
 
 
 DETAILS = {
-    "Run": ["Focus and Rest From", "Focus Model Trained On", "Ended By"],
+    "Run": ["Focus and Rest From", "Focus Detector Trained On", "Ended By"],
     "Detection": [
         "Times Focus Switched On", "Time With Focus On", "Focus Blocks With Focus On",
         "Rest Blocks With Focus Off", "Lowest Chance of Focus", "Highest Chance of Focus",
@@ -184,7 +184,7 @@ def test_the_details_say_how_it_ran_first(dashboard, played):
     assert run["Focus and Rest From"] == ("The blocks it was recorded in", "text")
     trained_on = json.loads((played.directory / c.FOCUS_MODEL_FILE).read_text())["trained_on"]
     people = len(trained_on["people"])
-    assert run["Focus Model Trained On"] == (f"{trained_on['dataset']}, {people} people", "text")
+    assert run["Focus Detector Trained On"] == (f"{trained_on['dataset']}, {people} people", "text")
     assert run["Ended By"] == ("End of the recording", "text")
 
 
@@ -267,7 +267,7 @@ def test_the_configuration_and_the_software_the_session_ran_with(dashboard, play
     assert len(configuration) == leaves  # every setting; the protocol in the blocks
     software = facts(dashboard, "Software")
     assert "sounddevice" in software
-    assert "Focus Model Trained On" not in software  # in the overview
+    assert "Focus Detector Trained On" not in software  # in the overview
     assert "numpy" in software
 
 
@@ -457,7 +457,7 @@ def test_a_recording_of_a_person_the_focus_model_learned_from_is_cautioned_of(co
         return dashboard_of(copied, None, False).caution
 
     assert caution_of_playing(people[0]) == (
-        f"The focus model was trained on this person: {people[0]} is one of the {len(people)} "
+        f"The focus detector was trained on this person: {people[0]} is one of the {len(people)} "
         "people it learned from, so the detection does better here than on someone it never saw."
     )
     assert caution_of_playing("someone it never saw") is None

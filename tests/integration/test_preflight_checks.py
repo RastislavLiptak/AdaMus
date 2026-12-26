@@ -9,15 +9,16 @@ from adamus.activity_log import ActivityLog
 from adamus.config import write_yaml
 from adamus.preflight import checks
 from adamus.preflight.checks import FAILED, MEGABYTE, PASSED, PENDING, RUNNING, SKIPPED, Preflight
-from tests.support.project_paths import PROJECT_MODEL
-from tests.support.stand_in_machine import SEPARATION_WEIGHTS
+from adamus.song_models.downloads import DOWNLOADED_MODELS
+from tests.support.project_paths import PROJECT_FOCUS_MODEL
 
-CHECKS = ["Configuration", "Storage", "Focus detector", "Separation model"]  # in their order
+SONG_MODELS = ", ".join(model.name for model in DOWNLOADED_MODELS)
+CHECKS = ["Configuration", "Storage", "Focus detector", "Song models"]  # in their order
 
 
 def people():
     """How many people the project's focus models were trained on."""
-    return len(json.loads(PROJECT_MODEL.read_text())["trained_on"]["people"])
+    return len(json.loads(PROJECT_FOCUS_MODEL.read_text())["trained_on"]["people"])
 
 
 def told(program):
@@ -38,7 +39,7 @@ class TestAllPass:
             "Configuration": (PASSED, "config.yaml, 9 protocol blocks"),
             "Storage": (PASSED, "sessions/ writable"),
             "Focus detector": (PASSED, f"{c.FOCUS_MODEL_PATH}, {people()} people"),
-            "Separation model": (PASSED, SEPARATION_WEIGHTS),
+            "Song models": (PASSED, SONG_MODELS),
         }
         assert fixes(program) == {}
 
@@ -47,7 +48,7 @@ class TestAllPass:
         entries = program.logged("PREFLIGHT")
         assert [(e["check"], e["result"]) for e in entries] == [
             ("Configuration", "passed"), ("Storage", "passed"), ("Focus detector", "passed"),
-            ("Separation model", "passed"),
+            ("Song models", "passed"),
         ]  # fmt: skip
         assert all(e["duration"] >= 0 and "detail" in e and e["t"] > 0 for e in entries)
 
@@ -59,8 +60,9 @@ class TestRequiredChecks:
         assert rows["Configuration"][0] == FAILED
         assert rows["Configuration"][1].startswith("cannot read config.yaml")
         assert rows["Storage"][0] == PASSED  # it does not depend on the configuration
-        # The focus detector waits for it: a typo must not start a long training first.
-        assert rows["Focus detector"] == (SKIPPED, SKIPPED)
+        # The models wait for it: a typo must not start a long training first, nor the program
+        # started in another folder download the others into it.
+        assert rows["Focus detector"] == rows["Song models"] == (SKIPPED, SKIPPED)
         assert program.machine.trainings == 0
         assert program.ready() is None
 
@@ -125,7 +127,7 @@ class TestRequiredChecks:
         rows = told(program)
         assert rows["Storage"][0] == FAILED
         assert rows["Focus detector"][0] == PASSED  # it does not need the storage
-        assert rows["Separation model"][0] == PASSED  # nor does the model, kept elsewhere
+        assert rows["Song models"][0] == PASSED  # nor do the models
 
     def test_storage_may_lie_on_any_path(self, program, tmp_path):
         spaced = tmp_path / "my folder; 2026"
@@ -137,7 +139,7 @@ class TestRequiredChecks:
 
 def test_remedies_exist_for_every_check():
     assert sorted(checks.HOW_TO_FIX) == sorted(
-        [checks.CONFIGURATION, checks.STORAGE, checks.FOCUS_DETECTOR, checks.SEPARATION_MODEL]
+        [checks.CONFIGURATION, checks.STORAGE, checks.FOCUS_DETECTOR, checks.SONG_MODELS]
     )
 
 
@@ -149,8 +151,10 @@ def test_a_remedy_tells_the_operator_what_to_do():
         "Storage": "Start the program in a folder you can write to.",
         "Focus detector": "Read the log named above; the first training downloads its data from"
         " physionet.org, so it needs the internet.",
-        "Separation model": "The model is downloaded from huggingface.co the first time AdaMus"
-        " starts, so it needs the internet.",
+        "Song models": "The models that are missing are downloaded when AdaMus starts, so it needs"
+        " room on the disk and the internet: "
+        + ", ".join(sorted({model.url.split("/")[2] for model in DOWNLOADED_MODELS}))
+        + ".",
     }
 
 
@@ -211,15 +215,17 @@ class TestWhatTheOperatorSees:
         assert run_preflight(program, shown) is True
         return seen
 
-    def test_a_separation_model_missing_is_downloaded_saying_how_far(self, program):
-        program.machine.separation_download = 5 * MEGABYTE
+    def test_song_models_missing_are_downloaded_saying_how_far(self, program):
+        program.machine.model_download = 5 * MEGABYTE
         shown = Shown()
         assert run_preflight(program, shown) is True
         said = [detail for checklist in shown.lists for name, status, detail in checklist
-                if name == "Separation model" and status == RUNNING]  # fmt: skip
-        percents = [f"downloading 5 MB: {percent} %" for percent in (0, 25, 50, 75, 100)]
-        assert said == ["", *percents]  # nothing before the download begins
-        downloaded = ("Separation model", PASSED, f"downloaded: {SEPARATION_WEIGHTS}")
+                if name == "Song models" and status == RUNNING]  # fmt: skip
+        assert said == ["", *(  # nothing until the first begins
+            f"downloading the {model.name}, 5 MB: {percent} %"
+            for model in DOWNLOADED_MODELS for percent in (0, 25, 50, 75, 100)
+        )]  # fmt: skip
+        downloaded = ("Song models", PASSED, SONG_MODELS)
         assert shown.lists[-1][-1] == downloaded
 
     def test_a_training_is_announced_before_it_runs(self, program):

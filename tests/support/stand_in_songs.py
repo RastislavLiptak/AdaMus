@@ -37,6 +37,7 @@ def analysis() -> Analysis:
         beats=beats.tolist(), downbeats=list(range(0, len(beats) - 1, BEATS_PER_BAR)),
         pauses=[list(pause) for pause in synthetic_songs.pauses()],
         gaps=[list(pause) for pause in synthetic_songs.pauses()],  # it sings no words
+        line_ends=[list(pause) for pause in synthetic_songs.pauses()[1:]],  # none before the first
         unheard=unheard, register=synthetic_songs.REGISTER,
         power={name: beat_powers(tracks[name], synthetic_songs.RATE, beats) for name in STEMS},
         timbre=timbre, level=level, chroma=chroma,

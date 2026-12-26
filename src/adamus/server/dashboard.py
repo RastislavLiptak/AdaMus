@@ -48,7 +48,7 @@ UNREADABLE = "This session cannot be read"
 DID_NOT_START = "This session did not start"
 # The colours of the kinds of result: those of their groups of tracks on the timeline, and of
 # focus and rest the colours they are drawn in there.
-SIGNAL, MUSIC = GROUP_COLOURS[EEG_GROUP], GROUP_COLOURS[MUSIC_GROUP]
+SIGNAL_COLOUR, MUSIC_COLOUR = GROUP_COLOURS[EEG_GROUP], GROUP_COLOURS[MUSIC_GROUP]
 PENDING = "Computing the metrics of the session"  # while the session is running or analysed
 #: What reading the files of a session raises when they are incomplete or of another version.
 UNREADABLE_PROBLEMS = (AdamusError, OSError, KeyError, ValueError)
@@ -88,17 +88,17 @@ def highlights_of(statistics: Statistics, metrics: dict[str, Any]) -> list[list[
             ("Rest Detected", focus and focus.rest_found, "percent",
              f"of the steps of rest blocks{in_rest}", RESTING),
             ("Usable Signal", statistics.usable_share, "percent",
-             "of the steps clean enough to use", SIGNAL),
+             "of the steps clean enough to use", SIGNAL_COLOUR),
         ],
         [
             ("Music Response", response.get("median"), "duration",
-             "from a switch until every stem plays it, the median", MUSIC),
+             "from a switch until every stem plays it, the median", MUSIC_COLOUR),
             ("Music Follows Control", following.get("r"), "decimal",
-             "how its brightness rises and falls with focus", MUSIC),
+             "how its brightness rises and falls with focus", MUSIC_COLOUR),
             ("Music Tells States Apart", following.get("auc"), "decimal",
-             "chance a moment of focus sounds brighter than one of rest", MUSIC),
+             "chance a moment of focus sounds brighter than one of rest", MUSIC_COLOUR),
             ("Song Heard", metrics.get("song_heard"), "percent",
-             "of the song played at least once", MUSIC),
+             "of the song played at least once", MUSIC_COLOUR),
         ],
     ]  # fmt: skip
     return [

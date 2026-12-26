@@ -14,7 +14,7 @@ from adamus.detection.focus_detector import (
     FocusModel,
     RunningMean,
     electrode_sets,
-    load_models,
+    load_focus_models,
     vector_length,
 )
 from adamus.detection.signal_processing import clean, design_filters, process
@@ -557,7 +557,7 @@ class TestTrain:
         target = train.train(tmp_path, log)
         assert target == tmp_path / c.FOCUS_MODEL_FILE
         assert asked == [tmp_path / "training_data"]
-        models = load_models(target)
+        models = load_focus_models(target)
         assert sorted(models.by_electrodes) == sorted(electrode_sets())
         trained_on = models.raw["trained_on"]
         assert trained_on["left_out"] == ["Experiment_2/Excluded_ID_1"]

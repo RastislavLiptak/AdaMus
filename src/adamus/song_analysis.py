@@ -1,12 +1,13 @@
 """What is found in the sound of a song, which the music follows: its beats and bars, the pauses
-of its vocals, where each of its stems is not heard, how high and how loud each sounds, and how
-each sounds slice by slice of its beats, and the chords of its instruments.
+of its vocals and the ends of their lines (line_ends), where each of its stems is not heard, how
+high and how loud each sounds, and how each sounds slice by slice of its beats, and the chords of
+its instruments.
 
-The beats and the downbeats, the first beats of the bars, are found by Beat This! (Foscarin,
-Schlüter and Widmer, ISMIR 2024; MIT licence): librosa finds beats but not bars, and the music
-goes back only by whole bars (song_form). A beat here is the stretch from one beat to the next;
-only those from where the song first sounds to where it last does are kept, and of the downbeats
-those within half a beat of one. Each beat is told in SLICES equal slices, sixteenths in a bar of
+The beats and the downbeats, the first beats of the bars, are found by a model
+(song_models.beat_tracker): librosa finds beats but not bars, and the music goes back only by
+whole bars (song_form). A beat here is the stretch from one beat to the next; only those from
+where the song first sounds to where it last does are kept, and of the downbeats those within half
+a beat of one. Each beat is told in SLICES equal slices, sixteenths in a bar of
 four, so that where in a beat a note sounds tells two beats apart: of each stem its log-mel
 spectrum (MELS bands, the mean over the slice), which tells which instruments play and how, not
 their notes, and its level; of its instruments that have pitch, all but the drums and the vocals,
@@ -27,8 +28,14 @@ loudest around for GAP_S at least: where a word is not cut, which they go out in
 that would cut them, as any is better than the cut. On the same songs: 70 gaps a minute of
 singing, the next 0.8 s on (median), within 3 s 90 % of the time. Going out at rest, they wait
 for a pause instead: a breath within a line, half a second and 11 dB under, was heard as the line
-cut off too soon (2026-12-01); but near the end of a break of the bed they go out in a breath as
-well (breaths_of, realtime.song_mixer).
+cut off too soon (2026-12-01); but near the end of a stop of the bed they go out in a breath as
+well (breaths_of, realtime.song_mixer), and where no pause comes, by the end of a line.
+
+The bed stops where its level averaged over STOP_SMOOTH_S is STOP_DB under its median for STOP_S at
+least, or UNHEARD_DB under its loudest, where it is silent for most of the song: a hole in the music
+at rest, though a stem still sounds faintly in it or it is too short for the stems to be told as not
+heard. In the songs of the library (2026-12-25) every
+silence of all its stems that long is one, and 24 more are, half a second to a second mostly.
 
 A stem is not heard where it is UNHEARD_DB under the loudest of the song for UNHEARD_S at least.
 How high it sounds is where its spectrum is centred (its spectral centroid), the median over
@@ -48,8 +55,7 @@ import itertools
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import cache
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import librosa
 import numpy as np
@@ -57,10 +63,9 @@ from scipy.ndimage import maximum_filter1d, uniform_filter1d
 from scipy.signal import lfilter
 
 from adamus.errors import AdamusError
+from adamus.line_ends import line_ends_of
+from adamus.song_models.beat_tracker import beats_of
 from adamus.stems import BEAT, VOICE, bed_of
-
-if TYPE_CHECKING:
-    from beat_this.inference import Audio2Beats
 
 ANALYSIS_RATE = 22050  # Hz: the song is analysed at this rate
 NO_BEAT = "the song has no beat that could be followed"
@@ -75,17 +80,14 @@ PAUSE_S = 0.3  # vocals silent this long pause between phrases; shorter they bre
 BREATH_S = 0.2  # vocals silent this long breathe, within a phrase too
 GAP_DB, GAP_S = 6.0, 0.2  # vocals this far under the loudest around this long rest between words
 GAP_SMOOTH_S = 0.05  # how long the level of the vocals is averaged over for their gaps
+STOP_SMOOTH_S = 0.1  # how long the level of the bed is averaged over for its stops
+STOP_DB, STOP_S = 22.0, 0.4  # so averaged, the bed stops this far under its median for this long
 UNHEARD_DB = 40.0
 UNHEARD_S = 1.0
 HEARD_LEAST_S = LEVEL_S / 2  # heard for less than this, a stem is not: times added up round
-FLOOR = 1e-12  # the power of a silent stretch, which has no level in decibels
+POWER_FLOOR = 1e-12  # the power of a silent stretch, which has no level in decibels
 DECIBELS = 10  # times the logarithm of a power
 LOG_BASE = 10  # of that logarithm
-CHECKPOINT = "final0"  # Beat This!'s own model, trained on all its data but GTZAN
-MODEL_HINT = (
-    "the model that finds the beats of a song could not be downloaded; the first song is added "
-    "with the Mac connected to the internet"
-)
 SLICES = 4  # of a beat: sixteenths in a bar of four
 HOP = 256  # samples between two frames of the features: 12 ms, a slice of a beat at 300 BPM is 50
 MELS = 32  # bands of a stem's spectrum: its sound, not its notes, which the chroma tells
@@ -112,6 +114,7 @@ class Analysis:
     downbeats: list[int]  # the beats a bar begins on
     pauses: list[list[float]]  # of its vocals between phrases, each [start_s, end_s]
     gaps: list[list[float]]  # of its vocals between words, each [start_s, end_s]
+    line_ends: list[list[float]]  # of its vocals, from each to the next line [end_s, next_s]
     unheard: dict[str, list[list[float]]]  # of each stem, where it is not heard [start_s, end_s]
     register: dict[str, float]  # of each stem, where its spectrum is centred while it is heard (Hz)
     power: dict[str, list[float]]  # of each stem in each beat, the mean power of it K-weighted
@@ -131,7 +134,7 @@ def levels(mono: np.ndarray, stretch: int = STRETCH) -> np.ndarray:
 
 def decibels(power: np.ndarray) -> np.ndarray:
     """``power`` (against 1) in decibels."""
-    return DECIBELS * np.log10(power + FLOOR)
+    return DECIBELS * np.log10(power + POWER_FLOOR)
 
 
 def power_of(level_db: np.ndarray) -> np.ndarray:
@@ -141,10 +144,10 @@ def power_of(level_db: np.ndarray) -> np.ndarray:
 
 def analyse(mixture: np.ndarray, stems: dict[str, np.ndarray]) -> Analysis:
     """Of a song, as it is heard and as its stems by name (mono, at ANALYSIS_RATE): its beats
-    from where it first sounds to where it last does and the downbeats among them, the pauses
-    of its vocals between phrases, in which they can come or go unheard, where each stem is not
-    heard, how each sounds slice by slice and the chords of its instruments; refused when it has
-    too few beats."""
+    from where it first sounds to where it last does and the downbeats among them, the pauses of
+    its vocals between phrases, in which they can come or go unheard, and between words, the ends
+    of their lines, where each stem is not heard, how each sounds slice by slice and the chords of
+    its instruments; refused when it has too few beats."""
     # one kind of number, whatever it is given: the analysis is compiled for the first kind
     mixture = mixture.astype(np.float32)
     stems = {name: stem.astype(np.float32) for name, stem in stems.items()}
@@ -161,6 +164,7 @@ def analyse(mixture: np.ndarray, stems: dict[str, np.ndarray]) -> Analysis:
         raise AdamusError(NO_BEAT)
     pauses: list[list[float]] = []
     gaps: list[list[float]] = []
+    line_ends: list[list[float]] = []
     if VOICE in stems:
         sung = levels(stems[VOICE])
         singing = under_around(sung) <= VOICE_DB
@@ -168,6 +172,7 @@ def analyse(mixture: np.ndarray, stems: dict[str, np.ndarray]) -> Analysis:
         smooth = uniform_filter1d(sung, round(GAP_SMOOTH_S / LEVEL_S))
         voicing = (under_around(smooth) <= GAP_DB) & (sung >= silent)
         gaps = times_of(quiet_runs(voicing, GAP_S, LEVEL_S))
+        line_ends = line_ends_of(stems[VOICE], smooth, LEVEL_S)
     unheard = {name: times_of(unheard_runs(levels(stem) - heard.max(), LEVEL_S))
                for name, stem in stems.items()}  # fmt: skip
     timbre, level, chroma = slice_features(stems, ANALYSIS_RATE, beats)
@@ -176,6 +181,7 @@ def analyse(mixture: np.ndarray, stems: dict[str, np.ndarray]) -> Analysis:
         downbeats=downbeats_among(beats, downbeats),
         pauses=pauses,
         gaps=gaps,
+        line_ends=line_ends,
         unheard=unheard,
         register={name: register_of(stem, ANALYSIS_RATE) for name, stem in stems.items()},
         power={name: beat_powers(stem, ANALYSIS_RATE, beats) for name, stem in stems.items()},
@@ -198,6 +204,20 @@ def breaths_of(vocals: np.ndarray, rate: int) -> list[list[float]]:
     under = under_around(levels(vocals, stretch))
     runs = quiet_runs(under <= VOICE_DB, BREATH_S, stretch / rate)
     return [[a * stretch / rate, b * stretch / rate] for a, b in runs]
+
+
+def stops_of(bed: np.ndarray, rate: int) -> list[list[float]]:
+    """Where ``bed``, all that plays at rest (mono at ``rate``), stops (see above), each [start_s,
+    end_s]. An average is so quiet only where all it is of is, so a stop reaches as far around its
+    quiet averages as they do."""
+    stretch = round(LEVEL_S * rate)
+    averaged = round(STOP_SMOOTH_S / LEVEL_S)
+    level = decibels(uniform_filter1d(power_of(levels(bed, stretch)), averaged))
+    before, after = averaged // 2, (averaged - 1) // 2  # how far one reaches (uniform_filter1d)
+    lasts_s = stretch / rate
+    stopped = max(np.median(level) - STOP_DB, level.max() - UNHEARD_DB)
+    quiet = quiet_runs(level > stopped, STOP_S, lasts_s)
+    return [[(start - before) * lasts_s, (end + after) * lasts_s] for start, end in quiet]
 
 
 def slice_features(
@@ -398,24 +418,6 @@ def mean_power(analysis: Analysis, name: str) -> float:
     last."""
     lengths = np.diff(analysis.beats)
     return float(np.sum(np.array(analysis.power[name]) * lengths) / np.sum(lengths))
-
-
-@cache
-def tracker() -> "Audio2Beats":
-    """Beat This!, loaded once: its weights are downloaded the first time, then kept. Imported
-    here, as it brings torch, which nothing but finding the beats needs."""
-    from beat_this.inference import Audio2Beats
-
-    try:
-        return Audio2Beats(checkpoint_path=CHECKPOINT, device="cpu")
-    except OSError as problem:  # urllib's errors are these: no connection, a server that refuses
-        raise AdamusError(f"{MODEL_HINT}: {problem}") from problem
-
-
-def beats_of(mixture: np.ndarray, rate: int) -> tuple[np.ndarray, np.ndarray]:
-    """The beats and the downbeats of a song (mono at ``rate``), in seconds."""
-    beats, downbeats = tracker()(mixture, rate)
-    return np.asarray(beats, dtype=float), np.asarray(downbeats, dtype=float)
 
 
 def sync(

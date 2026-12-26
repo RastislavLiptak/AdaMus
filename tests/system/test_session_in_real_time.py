@@ -23,7 +23,7 @@ from adamus.realtime.song_player import SongPlayer, song_map_of
 from adamus.session_format import EVENT_MUSIC_END, REASON_END_OF_STREAM, START, SWITCH, read_jsonl
 from adamus.song_library import Library, analysis_in, song_in, stems_in
 from tests.support.finished_sessions import music_lines, synthetic_signals
-from tests.support.project_paths import CONFIG_FILE, require_reference_model
+from tests.support.project_paths import CONFIG_FILE, require_reference_focus_model
 from tests.support.stand_in_machine import place_focus_model
 from tests.support.stand_in_outputs import OUTPUT, RATE, stand_in_output
 from tests.support.synthetic_dataset import write_recording
@@ -116,7 +116,7 @@ def test_samples_arrive_at_the_sampling_rate_without_gaps(runs):
 
 
 def test_control_separates_rest_from_focus(runs):
-    require_reference_model()
+    require_reference_focus_model()
     metrics = runs["first"]["metrics"]
     # the same session played at once gives 0.762 and 0.335 (blocks of 20 s are short)
     assert metrics["state_separation_auc"] == pytest.approx(0.762, abs=0.002)

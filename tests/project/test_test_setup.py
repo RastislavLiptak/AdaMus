@@ -9,13 +9,16 @@ import numpy as np
 import pytest
 
 from adamus import constants as c
+from adamus.song_models.downloads import DownloadedModel
 from tests.support.project_paths import (
-    MISSING_MODEL,
-    OTHER_MODEL,
-    PROJECT_MODEL,
+    NO_FOCUS_MODEL,
+    NO_SONG_MODEL,
+    OTHER_FOCUS_MODEL,
+    PROJECT_FOCUS_MODEL,
     ROOT,
-    require_reference_model,
-    require_trained_models,
+    require_focus_model,
+    require_reference_focus_model,
+    require_song_models,
     shipped_datasets,
     what_the_program_keeps,
 )
@@ -45,24 +48,31 @@ def test_tests_run_in_the_project_folder():
 def test_missing_models_stop_the_run_with_how_to_get_them(tmp_path):
     missing = tmp_path / "focus_model.json"
     with pytest.raises(pytest.exit.Exception) as stopped:
-        require_trained_models(missing)
-    assert str(stopped.value) == f"{missing}: {MISSING_MODEL}"
+        require_focus_model(missing)
+    assert str(stopped.value) == f"{missing}: {NO_FOCUS_MODEL}"
     assert not list(tmp_path.iterdir())
 
 
+def test_missing_models_of_a_song_stop_the_run_with_how_to_get_them():
+    missing = DownloadedModel("voice finder", "https://nowhere/model.ckpt", "")
+    with pytest.raises(pytest.exit.Exception) as stopped:
+        require_song_models((missing,))
+    assert str(stopped.value) == f"the voice finder {NO_SONG_MODEL}"
+
+
 def test_reference_values_need_the_model_they_were_computed_with(tmp_path):
-    require_reference_model()  # the project's model is that one
+    require_reference_focus_model()  # the project's model is that one
     other = tmp_path / "focus_model.json"
-    other.write_bytes(PROJECT_MODEL.read_bytes().replace(b"1", b"2", 1))
+    other.write_bytes(PROJECT_FOCUS_MODEL.read_bytes().replace(b"1", b"2", 1))
     with pytest.raises(pytest.fail.Exception) as failed:
-        require_reference_model(other)
-    assert str(failed.value) == f"{other} {OTHER_MODEL}"
+        require_reference_focus_model(other)
+    assert str(failed.value) == f"{other} {OTHER_FOCUS_MODEL}"
 
 
 def test_a_process_of_the_tests_starts_without_torch():
     """What every test imports (the shared fixtures and their helpers) leaves out torch, which
-    only separating a song needs: it takes a second to import, and a mutation run starts a
-    process of the tests for every mutant."""
+    only the models a song is added with need: it takes a second to import, and a mutation run
+    starts a process of the tests for every mutant."""
     imported = "import sys, tests.conftest; print('torch' in sys.modules)"
     run = subprocess.run(
         [sys.executable, "-c", imported], cwd=ROOT, capture_output=True, text=True, check=True

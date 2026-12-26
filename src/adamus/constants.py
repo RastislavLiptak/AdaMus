@@ -49,7 +49,9 @@ PRIOR_STEPS = round(PRIOR_S / HOP_S)
 MEMORY_STEPS = round(MEMORY_S / HOP_S)
 FOCUS_MODEL_FILE = "focus_model.json"  # in FOCUS_DETECTOR_DIR, and copied into every session
 
-# --- What the program obtains itself, when it starts and finds it missing ---------
+# --- The models, each in a folder of its own ---------------------------------------
+# What is missing the program obtains when it starts: it trains the focus detector, and downloads
+# those a song is added with (song_models.downloads).
 MODELS_DIR = Path("models")
 FOCUS_DETECTOR_DIR = MODELS_DIR / "focus_detector"  # the model and the data it was trained on
 FOCUS_MODEL_PATH = FOCUS_DETECTOR_DIR / FOCUS_MODEL_FILE  # relative to the folder it runs in

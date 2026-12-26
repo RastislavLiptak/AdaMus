@@ -25,7 +25,8 @@ import numpy as np
 import pytest
 import yaml
 
-from adamus import separation, song_library
+from adamus import song_library
+from adamus.song_models import stem_separator
 
 RATE = 44100  # Hz: not the player's rate, so that a song is converted as a real one is
 TEMPO_BPM = 120.0
@@ -48,16 +49,16 @@ FADE = 4.0  # a drum sound dies away this many times faster than it lasts
 EDGE_S = 0.01  # a held tone begins and ends over this long, without a click
 
 
-def _model_config() -> Path:
-    """The configuration of the model, as its package carries it: found without importing the
-    package, which brings torch, so that what imports the stand-in song does not wait for it."""
+def _stem_separator_config() -> Path:
+    """The configuration of the stem separator, as its package carries it: found without importing
+    the package, which brings torch, so that what imports the stand-in song does not wait for it."""
     package = find_spec("bs_roformer")
     assert package is not None and package.origin is not None, "the separation is installed"
-    return Path(package.origin).parent / "configs" / "BS-Rofo-SW-Fixed.yaml"
+    return Path(package.origin).parent / "configs" / stem_separator.STEM_SEPARATOR_CONFIG
 
 
-MODEL_CONFIG = _model_config()
-SEPARATED = tuple(yaml.safe_load(MODEL_CONFIG.read_text())["training"]["instruments"])  # its stems
+# the stems it gives
+SEPARATED = tuple(yaml.safe_load(_stem_separator_config().read_text())["training"]["instruments"])
 STEMS = ("drums", "bass", "other", "vocals")  # of the song: four of them
 WINDOWS = 4  # the stand-in separation tells of so many windows, as the model's are told of
 SONGS_DIR = Path(__file__).parent / "songs"
@@ -138,12 +139,12 @@ def stems_audio(seconds: float = SECONDS) -> dict[str, np.ndarray]:
     return {"mixture": np.sum(list(tracks.values()), axis=0), **tracks}
 
 
-Separation = Callable[[np.ndarray, separation.Told], dict[str, np.ndarray]]  # as stems_of
+Separation = Callable[[np.ndarray, stem_separator.Told], dict[str, np.ndarray]]  # as stems_of
 
 
-def separated(song: np.ndarray, told: separation.Told) -> dict[str, np.ndarray]:
+def separated(song: np.ndarray, told: stem_separator.Told) -> dict[str, np.ndarray]:
     """The stems of the song, stereo, as long as ``song`` [frames x 2], a recording of it: what
-    the separation (separation.stems_of) would give of it, which the tests do not wait for;
+    the separation (stem_separator.stems_of) would give of it, which the tests do not wait for;
     ``told`` of each of its WINDOWS as the separation tells of the model's."""
     for done in range(WINDOWS + 1):
         told.separating(done, WINDOWS)
@@ -158,7 +159,7 @@ def held_after_first_window(held: Callable[[], bool], look_s: float) -> Separati
     ``look_s`` meanwhile, as a slow separation tells: a cancel stops it there."""
 
     class Holding:
-        def __init__(self, told: separation.Told) -> None:
+        def __init__(self, told: stem_separator.Told) -> None:
             self._told = told
 
         def separating(self, done: int, windows: int) -> None:
@@ -178,7 +179,7 @@ def separating(
     """The separation of the library as a stand-in, ``separating_as``; every song it is given."""
     given: list[np.ndarray] = []
 
-    def stems_of(song: np.ndarray, told: separation.Told) -> dict[str, np.ndarray]:
+    def stems_of(song: np.ndarray, told: stem_separator.Told) -> dict[str, np.ndarray]:
         given.append(song)
         return separating_as(song, told)
 

@@ -13,8 +13,8 @@ from adamus.errors import AdamusError
 from adamus.realtime import eeg_source, session
 from adamus.realtime.session import StopRequest
 from adamus.realtime.song_player import SongPlayer
-from adamus.separation import Downloading, obtained_weights
 from adamus.song_library import Library
+from adamus.song_models.downloads import DOWNLOADED_MODELS, Downloading
 
 
 def setup_log(folder: Path) -> Path:
@@ -48,10 +48,11 @@ class Machine:
                 raise AdamusError(failed) from problem
         return log_file
 
-    def obtain_separation_model(self, downloading: Downloading) -> Path:
-        """The weights of the model that separates a song into its stems, downloaded when they
-        are not here, ``downloading`` told how far the download is."""
-        return obtained_weights(downloading)
+    def obtain_song_models(self, downloading: Downloading) -> None:
+        """Download each of the models a song is added with that is not here, ``downloading`` told
+        how far the download is."""
+        for model in DOWNLOADED_MODELS:
+            model.obtain(downloading)
 
     def audio_output(self) -> str:
         """The output the system plays on now."""

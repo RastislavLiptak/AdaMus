@@ -246,6 +246,47 @@ def test_the_geometry_of_the_steps_is_derived_once(path):
         assert not re.search(pattern, text), f"use {where}"
 
 
+def constants_of(tree):
+    """The constants a module defines."""
+    for node in tree.body:
+        if isinstance(node, ast.Assign | ast.AnnAssign):
+            for name in ast.walk(node):
+                if (
+                    isinstance(name, ast.Name)
+                    and isinstance(name.ctx, ast.Store)
+                    and name.id.isupper()
+                ):
+                    yield name.id
+
+
+#: What does not tell which of the models of the program it is.
+ANY_MODEL = re.compile(r"(MODELS?|WEIGHTS|CHECKPOINTS?|NETWORKS?)(_(CONFIG|FILE|PATH|DIR|URL))?")
+
+
+def test_a_constant_of_a_model_says_which_model():
+    unclear = [
+        f"{named(path)}: {name}"
+        for path in FILES
+        for name in constants_of(TREES[path])
+        if ANY_MODEL.fullmatch(name) and name != "MODELS_DIR"  # the folder of them all
+    ]
+    assert unclear == []
+
+
+def test_a_constant_another_module_takes_by_name_has_that_name_alone():
+    """Two of one name, as the rate of one model and that of another, could not be told apart
+    where they are used; one that keeps a common name is taken with its module (module.RATE)."""
+    defined = [name for path in SOURCE_FILES for name in set(constants_of(TREES[path]))]
+    taken = {
+        alias.name
+        for tree in TREES.values()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("adamus")
+        for alias in node.names
+    }
+    assert sorted(name for name in taken if defined.count(name) > 1) == []
+
+
 def imported_modules(tree):
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -269,16 +310,18 @@ MAY_USE = {
                  "adamus.song_form", "adamus.song_timing", "adamus.song_map", "adamus.riff_holds",
                  "adamus.stems", "adamus.realtime"),
     "datasets": (*BASICS, "adamus.song_analysis", "adamus.song_form", "adamus.song_timing",
-                 "adamus.song_map", "adamus.riff_holds", "adamus.stems", "adamus.separation"),
+                 "adamus.song_map", "adamus.riff_holds", "adamus.stems", "adamus.line_ends",
+                 "adamus.song_models"),
+    "song_models": (*BASICS, "adamus.song_models"),
 }  # fmt: skip
 # the songs are data too, as what is found in them, their form, the timing of their bars, what the
-# music may do in them, the riffs rest holds, the names of their stems and the stems separated
-# from them
+# music may do in them, the riffs rest holds, the names of their stems and the ends of their
+# lines; the models all this is found with know nothing of it
 PART_OF_MODULE = {"protocol.py": "detection", "datasets.py": "datasets",
                   "song_library.py": "datasets", "song_analysis.py": "datasets",
                   "song_form.py": "datasets", "song_timing.py": "datasets",
                   "song_map.py": "datasets", "riff_holds.py": "datasets", "stems.py": "datasets",
-                  "separation.py": "datasets"}  # fmt: skip
+                  "line_ends.py": "datasets"}  # fmt: skip
 
 
 @pytest.mark.parametrize("path", SOURCE_FILES, ids=named)
@@ -314,7 +357,7 @@ def test_every_file_with_tests_is_named_test_and_every_test_file_has_tests():
 # keeps; a session, the app and the analysis work offline.
 DOWNLOADS = {
     "focus_training.py",  # the data the focus detector is trained on
-    "separation.py",  # the weights of the separation, as the first song is added
+    "downloads.py",  # the models a song is added with, as the program starts
 }
 NETWORK_MODULES = ("urllib.request", "http.client", "requests", "httpx", "httpx2")
 APP_SOURCES = sorted((ROOT / "src" / "ui" / "AdaMus").rglob("*.swift"))  # not its tests

@@ -1,7 +1,7 @@
 """The library of songs a session can play, each a song in stems, which the music mixes.
 
 A song is added from a recording of it, as it is heard: a file whose sound macOS reads, a
-video's too. Its stems are separated from it (separation), but for any silent all along.
+video's too. Its stems are separated from it (song_models), but for any silent all along.
 
 A song is a folder: the song as it is heard (AUDIO_FILE) and each of its stems in STEMS_DIR, as
 Apple Lossless (ALAC) files at STORED_RATE, which the app's player seeks in exactly and puts
@@ -34,15 +34,15 @@ import soundfile
 from tinytag import TinyTag, TinyTagException
 
 from adamus import constants as c
-from adamus import separation
 from adamus.errors import AdamusError
-from adamus.separation import RATE, stems_of
 from adamus.song_analysis import ANALYSIS_RATE, Analysis, analyse, present_in, rest_heard
+from adamus.song_models import stem_separator
+from adamus.song_models.stem_separator import stems_of
 
 AUDIO_FILE = "song.m4a"
 STEMS_DIR = "stems"
 SOUND_SUFFIX = ".m4a"
-STORED_RATE = RATE  # Hz: as the separation takes songs, and as they are sold
+STORED_RATE = stem_separator.RATE  # Hz: as the separation takes songs, and as they are sold
 STORED_FORMAT, STORED_SAMPLES = "alac", "PCM_16"  # 16-bit, as the sounds are decoded
 FILE_ANALYSIS = "analysis.json"
 RECORDING_HINT = "a song is added from a recording of it, a file whose sound macOS reads"
@@ -64,15 +64,15 @@ OTHER_ANALYSIS = "analysed by another version of AdaMus: add the song again"
 # The steps of adding a song from a recording, as the app says them while it waits: still going,
 # as macOS writes it.
 READING = "Reading the recording…"
-PREPARING = "Preparing the separation model…"
+PREPARING = "Preparing the stem separator…"
 SEPARATING = "Separating the stems…"
 STORING = "Storing the stems…"
 ANALYSING = "Analysing the song…"
 
 
-class Told(separation.Told, Protocol):
+class Told(stem_separator.Told, Protocol):
     """What is told how adding a song goes: each step as it begins, and how far the separation
-    is (separation.Told). What it raises stops the adding."""
+    is (stem_separator.Told). What it raises stops the adding."""
 
     def step(self, step: str) -> None: ...
 
